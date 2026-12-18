@@ -244,6 +244,8 @@
   let bet = Number(sessionStorage.getItem('domino_bet') || 10);
   let mode = sessionStorage.getItem('domino_mode') || 'single';
   let currentMatchId = null;
+  let handsLog = [];
+  let matchSettled = false;
 
   let scoreUs = 0, scoreThem = 0, handCount = 1, lastWinnerTeam = null;
   let handHistory = [];
@@ -275,33 +277,31 @@
 
   function updateBalUI() { document.getElementById('gBal').textContent = `$${balance.toFixed(2)}`; }
 
-  async function persistBalance() {
-    if (guestMode) setGuestBalance(balance);
-    else if (sb && activeProfile) await sb.from('profiles').update({ balance_usdt: balance }).eq('id', activeProfile.id);
-    updateBalUI();
-  }
+  async function finishAndSettleMatch({ betUsdt, mode: matchMode, wonMatch, scoreUs: sUs, scoreThem: sThem, hands: recordedHands = [] }) {
+    if (isGuestSession()) {
+      const cur = getGuestBalance();
+      const pot = betUsdt * 4;
+      const prize = wonMatch ? (pot * 0.90) / 2 : 0;
+      const nextBal = Number((cur - betUsdt + prize).toFixed(2));
+      setGuestBalance(nextBal);
+      return { ok: true, new_balance_usdt: nextBal, payout_usdt: prize };
+    }
 
-  async function createMatchDb() {
-    if (guestMode || !sb || !activeProfile) { currentMatchId = null; return; }
-    const pot = bet * 4, rake = pot * 0.10;
-    const { data } = await sb.from('matches').insert({
-      profile_id: activeProfile.id, bet_usdt: bet, pot_usdt: pot, rake_usdt: rake,
-      mode, score_us: 0, score_them: 0, won_match: false, payout_usdt: 0
-    }).select().single();
-    currentMatchId = data ? data.id : null;
-  }
-
-  async function recordHandDb(handNumber, reason, pointsEarned, wonHand) {
-    if (guestMode || !sb || !activeProfile || !currentMatchId) return;
-    await sb.from('match_hands').insert({
-      match_id: currentMatchId, profile_id: activeProfile.id, hand_number: handNumber,
-      reason: reason === 'domino' ? 'domino' : 'tranca', points_earned: pointsEarned, won_hand: wonHand
+    const { data, error } = await sb.rpc('settle_match', {
+      p_bet_usdt: betUsdt,
+      p_mode: matchMode,
+      p_won_match: wonMatch,
+      p_score_us: sUs,
+      p_score_them: sThem,
+      p_hands: recordedHands
     });
-  }
 
-  async function finalizeMatchDb(wonMatch, payoutUsdt) {
-    if (guestMode || !sb || !activeProfile || !currentMatchId) return;
-    await sb.from('matches').update({ score_us: scoreUs, score_them: scoreThem, won_match: wonMatch, payout_usdt: payoutUsdt }).eq('id', currentMatchId);
+    if (error) {
+      console.error('Error liquidando partida:', error);
+      return { ok: false, error: error.message };
+    }
+
+    return { ok: true, ...(data || {}) };
   }
 
   function backToLobby() {
@@ -360,6 +360,9 @@
     chain = []; leftEnd = null; rightEnd = null; passCount = 0; active = true;
 
     if (isFirst) {
+      handsLog = [];
+      matchSettled = false;
+      currentMatchId = null;
       turn = 0;
       for (let p = 0; p < 4; p++) if (hands[p].some(t => t[0] === 6 && t[1] === 6)) turn = p;
     } else {
@@ -445,7 +448,13 @@
       baseText = `¡Cierre! Menos puntos: ${getName(minPlayer)} (${pPts[minPlayer]} pts). +${totalAllPts} pts para ${usWonHand ? 'Nosotros' : 'Ellos'}.`;
     }
 
-    await recordHandDb(handCount, reason, totalAllPts, usWonHand);
+    handsLog.push({
+      hand_number: handCount,
+      winner_team: usWonHand ? 'us' : 'them',
+      points_awarded: totalAllPts,
+      end_reason: reason === 'domino' ? 'domino' : 'tranca'
+    });
+
     lastWinnerTeam = usWonHand ? 'us' : 'them';
     handHistory.unshift(`M${handCount}: ${usWonHand ? 'Nos' : 'Ellos'} +${totalAllPts}`);
     document.getElementById('cHistory').innerHTML = handHistory.map(h => `<div>${h}</div>`).join('');
@@ -458,15 +467,34 @@
     const matchFinished = (mode === 'single') || (scoreUs >= 100) || (scoreThem >= 100);
     if (matchFinished) {
       const wonMatch = mode === 'single' ? usWonHand : (scoreUs >= 100);
-      const payout = wonMatch ? ((bet * 4) * 0.90) / 2 : 0;
-      if (wonMatch) {
-        balance += payout;
-        setStatusMessage(`${baseText} 🏆 ¡Victoria del equipo! Ganas $${payout.toFixed(2)} USDT.`, 'turn');
-      } else {
-        setStatusMessage(`${baseText} ❌ Fin de partida. Ganó el equipo rival.`, 'pass');
+      const fallbackPrize = wonMatch ? ((bet * 4) * 0.90) / 2 : 0;
+
+      if (!matchSettled) {
+        matchSettled = true;
+        const settled = await finishAndSettleMatch({
+          betUsdt: bet,
+          mode,
+          wonMatch,
+          scoreUs,
+          scoreThem,
+          hands: handsLog
+        });
+
+        if (settled.ok) {
+          currentMatchId = settled.match_id || null;
+          balance = Number(settled.new_balance_usdt ?? balance);
+          const payout = Number(settled.payout_usdt ?? fallbackPrize);
+          updateBalUI();
+          if (wonMatch) {
+            setStatusMessage(`${baseText} 🏆 ¡Victoria del equipo! Ganas $${payout.toFixed(2)} USDT.`, 'turn');
+          } else {
+            setStatusMessage(`${baseText} ❌ Fin de partida. Ganó el equipo rival.`, 'pass');
+          }
+        } else {
+          matchSettled = false;
+          setStatusMessage(`${baseText} ⚠️ No se pudo liquidar: ${settled.error}`, 'pass');
+        }
       }
-      await persistBalance();
-      await finalizeMatchDb(wonMatch, payout);
     } else {
       setStatusMessage(`${baseText} Pulsa "Siguiente Mano".`, 'normal');
       document.getElementById('nextHandBtn').classList.remove('hidden');
@@ -654,9 +682,7 @@
       return;
     }
 
-    balance -= bet;
-    await persistBalance();
-    await createMatchDb();
+    updateBalUI();
 
     document.getElementById('gBet').textContent = `$${bet}`;
     document.getElementById('gPot').textContent = `$${(bet*4).toFixed(2)}`;
