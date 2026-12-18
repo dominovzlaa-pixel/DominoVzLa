@@ -30,7 +30,26 @@ function getGuestName() {
   return sessionStorage.getItem('domino_guest_name') || 'Invitado';
 }
 
-async function getCurrentProfile() {
+function formatSupabaseError(err, fallback = 'Error inesperado') {
+  if (!err) return fallback;
+  if (typeof err === 'string') return err;
+  return err.message || err.details || fallback;
+}
+
+async function getFxRate(fallbackRate = 60) {
+  if (!sb) return fallbackRate;
+  const { data, error } = await sb
+    .from('fx_rates')
+    .select('rate_ves_usdt')
+    .eq('id', 'default')
+    .maybeSingle();
+
+  if (error) return fallbackRate;
+  const rate = Number(data?.rate_ves_usdt || 0);
+  return rate > 0 ? rate : fallbackRate;
+}
+
+async function getCurrentProfile(_forceRefresh = false) {
   if (!sb) {
     return { user: null, profile: null, error: 'Cliente Supabase no inicializado' };
   }
@@ -39,13 +58,13 @@ async function getCurrentProfile() {
   let user = sessionData?.session?.user || null;
 
   if (!user) {
-    const { data: refreshed } = await sb.auth.refreshSession();
-    user = refreshed?.session?.user || null;
-  }
-
-  if (!user) {
     const { data: userData } = await sb.auth.getUser();
     user = userData?.user || null;
+  }
+
+  if (!user && sessionData?.session) {
+    const { data: refreshed } = await sb.auth.refreshSession();
+    user = refreshed?.session?.user || null;
   }
 
   if (!user) {
