@@ -29,7 +29,7 @@
   .info-box { background: #1e293b; border: 1px solid #475569; border-radius: 8px; padding: 10px 12px; font-size: 13px; color: #e2e8f0; margin-bottom: 12px; line-height: 1.5; }
   .history-item { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   .status-pending { color: #fbbf24; font-weight: 700; }
-  .status-approved { color: #34d399; font-weight: 700; }
+  .status-approved, .status-paid { color: #34d399; font-weight: 700; }
   .status-rejected { color: #f87171; font-weight: 700; }
   .hidden { display: none !important; }
   .msg { text-align: center; font-size: 13px; color: #fbbf24; margin-top: 8px; min-height: 18px; }
@@ -70,7 +70,7 @@
     </div>
   </div>
 
-  <!-- 2. PANEL PRINCIPAL (LOBBY + RECARGAS + HISTORIAL) -->
+  <!-- 2. PANEL PRINCIPAL (LOBBY + RECARGAS + RETIROS + HISTORIAL) -->
   <div id="lobbyView" class="card hidden">
     <div class="stats">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -84,6 +84,7 @@
     <div class="tabs">
       <button class="sec active" id="navMesa" onclick="showTab('mesa')">Jugar</button>
       <button class="sec" id="navRecarga" onclick="showTab('recarga')">Recargar Saldo</button>
+      <button class="sec" id="navRetirar" onclick="showTab('retirar')">Retirar</button>
       <button class="sec" id="navHistorial" onclick="showTab('historial')">Historial</button>
     </div>
 
@@ -152,6 +153,42 @@
       <div id="rechargeList" style="font-size:13px;color:#cbd5e1;">Sin registros aún.</div>
     </div>
 
+    <!-- TAB: RETIROS -->
+    <div id="tabRetirar" class="panel hidden">
+      <h3>Retirar Saldo</h3>
+      <div id="guestWithdrawWarn" class="info-box hidden">
+        Estás en modo invitado. Inicia sesión o regístrate para solicitar retiros reales.
+      </div>
+      <div id="withdrawForm">
+        <div class="info-box" id="withdrawRateBox">
+          Tasa vigente (Pago Móvil): <strong id="fxRateLabel">Cargando...</strong> · Mínimo de retiro: <strong>$5.00 USDT</strong>
+        </div>
+        <div class="field">
+          <label>Método de retiro</label>
+          <select id="withdrawMethod" onchange="calcWithdrawEquivalent()">
+            <option value="pago_movil">Bolívares — Pago Móvil (a tasa del día)</option>
+            <option value="usdt">USDT (TRC20 / BEP20)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Monto a retirar (USDT)</label>
+          <input type="number" id="withdrawAmount" step="0.01" min="5" placeholder="Ej. 10.00" oninput="calcWithdrawEquivalent()">
+        </div>
+        <div class="field">
+          <label>Datos de destino (Teléfono, Banco, CI o Wallet USDT)</label>
+          <input type="text" id="withdrawDest" placeholder="Ej. 0412-1234567 / Banesco / V-12345678 o dirección TRC20">
+        </div>
+        <div class="info-box" id="withdrawEquivBox">Recibirás aprox.: <strong>$0.00 USDT</strong></div>
+        <div class="row">
+          <button id="withdrawBtn" onclick="submitWithdrawal()">Solicitar retiro</button>
+        </div>
+        <div class="msg" id="withdrawMsg"></div>
+      </div>
+
+      <h3 style="margin-top:16px;">Mis retiros recientes</h3>
+      <div id="withdrawList" style="font-size:13px;color:#cbd5e1;">Sin registros aún.</div>
+    </div>
+
     <!-- TAB: HISTORIAL -->
     <div id="tabHistorial" class="panel hidden">
       <h3>Historial de Partidas y Manos</h3>
@@ -167,10 +204,32 @@
   let selectedBet = 10;
   let selectedMode = 'single';
   let currentBalance = 0;
+  let currentFxRate = 60;
 
-  async function ensureActiveProfile() {
+  async function loadFxRate() {
+    if (!sb) return currentFxRate;
+    const { data, error } = await sb
+      .from('fx_rates')
+      .select('rate_ves_usdt')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (!error && data && Number(data.rate_ves_usdt) > 0) {
+      currentFxRate = Number(data.rate_ves_usdt);
+    }
+    const rateInput = document.getElementById('payRate');
+    if (rateInput && (!rateInput.dataset.touched)) {
+      rateInput.value = currentFxRate.toFixed(2);
+    }
+    const fxLabel = document.getElementById('fxRateLabel');
+    if (fxLabel) fxLabel.textContent = `${currentFxRate.toFixed(2)} Bs./USDT`;
+    calcEquivalent();
+    calcWithdrawEquivalent();
+    return currentFxRate;
+  }
+
+  async function ensureActiveProfile(forceRefresh = false) {
     if (isGuestSession() || !sb) return null;
-    if (activeProfile && activeUser) return activeProfile;
+    if (activeProfile && activeUser && !forceRefresh) return activeProfile;
     const res = await getCurrentProfile();
     if (res && res.profile) {
       activeUser = res.user;
@@ -257,6 +316,8 @@
       currentBalance = getGuestBalance();
       document.getElementById('guestRechargeWarn').classList.remove('hidden');
       document.getElementById('rechargeForm').classList.add('hidden');
+      document.getElementById('guestWithdrawWarn').classList.remove('hidden');
+      document.getElementById('withdrawForm').classList.add('hidden');
     } else {
       badge.className = 'badge-user';
       badge.textContent = 'Registrado';
@@ -264,17 +325,22 @@
       currentBalance = Number(activeProfile?.balance_usdt || 0);
       document.getElementById('guestRechargeWarn').classList.add('hidden');
       document.getElementById('rechargeForm').classList.remove('hidden');
+      document.getElementById('guestWithdrawWarn').classList.add('hidden');
+      document.getElementById('withdrawForm').classList.remove('hidden');
+      loadFxRate();
     }
     updatePotBox();
     updateMethodInfo();
+    calcWithdrawEquivalent();
   }
 
   function showTab(tab) {
-    ['mesa','recarga','historial'].forEach(t => {
+    ['mesa','recarga','retirar','historial'].forEach(t => {
       document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle('hidden', t !== tab);
       document.getElementById('nav' + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle('active', t === tab);
     });
-    if (tab === 'recarga') loadRecharges();
+    if (tab === 'recarga') { loadFxRate(); loadRecharges(); }
+    if (tab === 'retirar') { loadFxRate(); loadWithdrawals(); }
     if (tab === 'historial') loadHistory();
   }
 
@@ -349,7 +415,9 @@
   function calcEquivalent() {
     const m = document.getElementById('payMethod').value;
     const amt = Number(document.getElementById('payAmount').value || 0);
-    const rate = Number(document.getElementById('payRate').value || 1);
+    const rateInput = document.getElementById('payRate');
+    if (rateInput && document.activeElement === rateInput) rateInput.dataset.touched = '1';
+    const rate = Number(rateInput?.value || currentFxRate || 1);
     const usdt = (m === 'pago_movil' || m === 'transferencia') ? (rate > 0 ? amt / rate : 0) : amt;
     document.getElementById('equivBox').innerHTML = `Acreditación estimada: <strong>$${usdt.toFixed(2)} USDT</strong>`;
     return usdt;
@@ -386,6 +454,81 @@
     document.getElementById('payAmount').value = '';
     document.getElementById('payRef').value = '';
     loadRecharges();
+  }
+
+  function calcWithdrawEquivalent() {
+    const method = document.getElementById('withdrawMethod')?.value || 'pago_movil';
+    const amt = Number(document.getElementById('withdrawAmount')?.value || 0);
+    const box = document.getElementById('withdrawEquivBox');
+    if (!box) return;
+    if (method === 'pago_movil') {
+      const ves = amt * currentFxRate;
+      box.innerHTML = `Recibirás aprox.: <strong>${ves.toFixed(2)} Bs.</strong> (a ${currentFxRate.toFixed(2)} Bs./USDT)`;
+    } else {
+      box.innerHTML = `Recibirás aprox.: <strong>$${amt.toFixed(2)} USDT</strong>`;
+    }
+  }
+
+  async function submitWithdrawal() {
+    const msg = document.getElementById('withdrawMsg');
+    const btn = document.getElementById('withdrawBtn');
+    if (isGuestSession() || !sb) { msg.textContent = 'Debes iniciar sesión para retirar.'; return; }
+
+    const method = document.getElementById('withdrawMethod').value;
+    const amount = Number(document.getElementById('withdrawAmount').value || 0);
+    const dest = document.getElementById('withdrawDest').value.trim();
+
+    if (amount < 5) { msg.textContent = 'El monto mínimo de retiro es $5.00 USDT.'; return; }
+    if (amount > currentBalance) { msg.textContent = 'Saldo insuficiente para ese retiro.'; return; }
+    if (!dest) { msg.textContent = 'Ingresa los datos de destino para el pago.'; return; }
+
+    btn.disabled = true;
+    msg.textContent = 'Procesando solicitud...';
+
+    const { error } = await sb.rpc('request_withdrawal', {
+      p_method: method,
+      p_amount_usdt: amount,
+      p_destination_info: dest
+    });
+
+    btn.disabled = false;
+    if (error) { msg.textContent = 'Error: ' + error.message; return; }
+
+    msg.textContent = '✅ Retiro solicitado y saldo congelado. Queda pendiente de pago.';
+    document.getElementById('withdrawAmount').value = '';
+    document.getElementById('withdrawDest').value = '';
+    calcWithdrawEquivalent();
+
+    await ensureActiveProfile(true);
+    loadWithdrawals();
+  }
+
+  async function loadWithdrawals() {
+    const box = document.getElementById('withdrawList');
+    if (isGuestSession() || !sb) { box.textContent = 'Inicia sesión para ver tus retiros.'; return; }
+    const profile = await ensureActiveProfile();
+    if (!profile) { box.textContent = 'No se pudo cargar tu perfil para consultar retiros.'; return; }
+
+    const { data, error } = await sb
+      .from('withdrawals')
+      .select('*')
+      .eq('profile_id', profile.id)
+      .order('created_at', { ascending: false })
+      .limit(10);
+
+    if (error) { box.textContent = 'Error al cargar retiros: ' + error.message; return; }
+    if (!data || data.length === 0) { box.textContent = 'Aún no tienes solicitudes de retiro.'; return; }
+
+    box.innerHTML = data.map(w => {
+      const cls = w.status === 'paid' ? 'status-paid' : (w.status === 'rejected' ? 'status-rejected' : 'status-pending');
+      const fiatText = w.currency === 'VES'
+        ? ` · ${Number(w.amount_fiat || 0).toFixed(2)} Bs.`
+        : ` · $${Number(w.amount_usdt || 0).toFixed(2)} USDT`;
+      return `<div class="history-item">
+        <div><strong>${w.method.toUpperCase()}</strong> · $${Number(w.amount_usdt).toFixed(2)} USDT${fiatText} · <em>${w.destination_info}</em></div>
+        <div class="${cls}">${w.status.toUpperCase()}</div>
+      </div>`;
+    }).join('');
   }
 
   async function loadRecharges() {
