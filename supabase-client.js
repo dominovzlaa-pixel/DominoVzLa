@@ -31,30 +31,51 @@ function getGuestName() {
 }
 
 async function getCurrentProfile() {
-  if (!sb) return null;
-  const { data: sessionData } = await sb.auth.getSession();
-  const user = sessionData?.session?.user;
-  if (!user) return null;
+  if (!sb) return { user: null, profile: null, error: 'Cliente Supabase no inicializado' };
 
-  let { data: prof } = await sb
+  let { data: sessionData, error: sessionErr } = await sb.auth.getSession();
+  let user = sessionData?.session?.user || null;
+
+  if (!user) {
+    const { data: refreshed } = await sb.auth.refreshSession();
+    user = refreshed?.session?.user || null;
+  }
+
+  if (!user) {
+    return { user: null, profile: null, error: sessionErr?.message || 'Sin sesión activa' };
+  }
+
+  const { data: prof, error: selectErr } = await sb
     .from('profiles')
     .select('*')
     .eq('auth_user_id', user.id)
     .maybeSingle();
 
-  if (!prof) {
-    const defaultName = user.email ? user.email.split('@')[0] : 'Jugador';
-    const { data: created } = await sb
-      .from('profiles')
-      .insert({
-        auth_user_id: user.id,
-        username: defaultName,
-        is_guest: false,
-        balance_usdt: 0
-      })
-      .select()
-      .single();
-    prof = created;
+  if (selectErr) {
+    console.error('Error leyendo profile:', selectErr);
+    return { user, profile: null, error: selectErr.message };
   }
-  return { user, profile: prof };
+
+  if (prof) {
+    return { user, profile: prof, error: null };
+  }
+
+  const defaultName = user.email ? user.email.split('@')[0] : 'Jugador';
+  const { data: created, error: insertErr } = await sb
+    .from('profiles')
+    .insert({
+      auth_user_id: user.id,
+      username: defaultName,
+      is_guest: false,
+      balance_usdt: 0
+    })
+    .select()
+    .single();
+
+  if (insertErr) {
+    console.error('Error creando profile:', insertErr);
+    return { user, profile: null, error: insertErr.message };
+  }
+
+  return { user, profile: created, error: null };
 }
