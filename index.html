@@ -168,6 +168,20 @@
   let selectedMode = 'single';
   let currentBalance = 0;
 
+  async function ensureActiveProfile() {
+    if (isGuestSession() || !sb) return null;
+    if (activeProfile && activeUser) return activeProfile;
+    const res = await getCurrentProfile();
+    if (res && res.profile) {
+      activeUser = res.user;
+      activeProfile = res.profile;
+      currentBalance = Number(activeProfile.balance_usdt || 0);
+      updatePotBox();
+      return activeProfile;
+    }
+    return null;
+  }
+
   function switchAuth(m) {
     authMode = m;
     document.getElementById('tabLogin').classList.toggle('active', m === 'login');
@@ -189,7 +203,11 @@
     clearGuestSession();
 
     if (authMode === 'register') {
-      const { error } = await sb.auth.signUp({ email, password });
+      const { error } = await sb.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo: window.location.origin + window.location.pathname }
+      });
       if (error) { msg.textContent = error.message; return; }
       const res = await getCurrentProfile();
       if (res && res.profile) {
@@ -339,7 +357,10 @@
 
   async function submitRecharge() {
     const msg = document.getElementById('rechargeMsg');
-    if (isGuestSession() || !activeProfile || !sb) { msg.textContent = 'Debes iniciar sesión para recargar.'; return; }
+    if (isGuestSession() || !sb) { msg.textContent = 'Debes iniciar sesión para recargar.'; return; }
+    const profile = await ensureActiveProfile();
+    if (!profile) { msg.textContent = 'No se pudo cargar tu perfil en Supabase. Cierra sesión y vuelve a entrar.'; return; }
+
     const method = document.getElementById('payMethod').value;
     const amt = Number(document.getElementById('payAmount').value || 0);
     const rate = Number(document.getElementById('payRate').value || 0);
@@ -351,7 +372,7 @@
     const credited = Number(calcEquivalent().toFixed(2));
 
     const { error } = await sb.from('recharges').insert({
-      profile_id: activeProfile.id,
+      profile_id: profile.id,
       method,
       currency,
       amount_input: amt,
@@ -369,8 +390,18 @@
 
   async function loadRecharges() {
     const box = document.getElementById('rechargeList');
-    if (isGuestSession() || !activeProfile || !sb) { box.textContent = 'Inicia sesión para ver tus recargas.'; return; }
-    const { data } = await sb.from('recharges').select('*').eq('profile_id', activeProfile.id).order('created_at', { ascending: false }).limit(10);
+    if (isGuestSession() || !sb) { box.textContent = 'Inicia sesión para ver tus recargas.'; return; }
+    const profile = await ensureActiveProfile();
+    if (!profile) { box.textContent = 'No se pudo cargar tu perfil para consultar recargas.'; return; }
+
+    const { data, error } = await sb
+      .from('recharges')
+      .select('*')
+      .eq('profile_id', profile.id)
+      .order('created_at', { ascending: false })
+      .limit(10);
+
+    if (error) { box.textContent = 'Error al cargar recargas: ' + error.message; return; }
     if (!data || data.length === 0) { box.textContent = 'Aún no tienes solicitudes de recarga.'; return; }
     box.innerHTML = data.map(r => {
       const cls = r.status === 'approved' ? 'status-approved' : (r.status === 'rejected' ? 'status-rejected' : 'status-pending');
@@ -383,8 +414,18 @@
 
   async function loadHistory() {
     const box = document.getElementById('historyList');
-    if (isGuestSession() || !activeProfile || !sb) { box.textContent = 'Modo invitado: regístrate para guardar tu historial.'; return; }
-    const { data } = await sb.from('matches').select('*, match_hands(*)').eq('profile_id', activeProfile.id).order('created_at', { ascending: false }).limit(15);
+    if (isGuestSession() || !sb) { box.textContent = 'Modo invitado: regístrate para guardar tu historial.'; return; }
+    const profile = await ensureActiveProfile();
+    if (!profile) { box.textContent = 'No se pudo cargar tu perfil para consultar historial.'; return; }
+
+    const { data, error } = await sb
+      .from('matches')
+      .select('*, match_hands(*)')
+      .eq('profile_id', profile.id)
+      .order('created_at', { ascending: false })
+      .limit(15);
+
+    if (error) { box.textContent = 'Error al cargar historial: ' + error.message; return; }
     if (!data || data.length === 0) { box.textContent = 'Aún no tienes partidas registradas.'; return; }
     box.innerHTML = data.map(m => `<div class="history-item">
       <div><strong>${m.won_match ? '🏆 Ganada' : '❌ Perdida'}</strong> · Mesa $${m.bet_usdt} · ${m.mode === 'single' ? '1 mano' : 'A 100 pts'}</div>
@@ -393,6 +434,9 @@
   }
 
   (async function init() {
+    if (window.location.hash && window.location.hash.includes('error=')) {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
     if (isGuestSession()) { openLobby(); return; }
     const res = await getCurrentProfile();
     if (res && res.profile) {
