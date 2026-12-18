@@ -19,6 +19,7 @@
   button.sec { background: #334155; color: #f8fafc; }
   button.sec.active { background: #f59e0b; color: #0f172a; }
   input, select { background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 9px 12px; font-size: 14px; width: 100%; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
   .auth-box { max-width: 460px; margin: 0 auto; background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
   .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; font-size: 13px; color: #cbd5e1; }
   .stats { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: #0f172a; padding: 12px 14px; border-radius: 10px; font-size: 14px; margin-bottom: 12px; align-items: center; }
@@ -121,7 +122,7 @@
           <label>Método de pago</label>
           <select id="payMethod" onchange="updateMethodInfo()">
             <option value="pago_movil">Bolívares — Pago Móvil</option>
-            <option value="usdt">USDT (TRC20 / BEP20)</option>
+            <option value="usdt">USDT (Binance Pay / TRC20 / BEP20)</option>
             <option value="transferencia">Transferencia Bancaria</option>
             <option value="zelle">Zelle (USD)</option>
             <option value="promo">Saldo de Prueba / Bono</option>
@@ -165,20 +166,58 @@
         </div>
         <div class="field">
           <label>Método de retiro</label>
-          <select id="withdrawMethod" onchange="calcWithdrawEquivalent()">
+          <select id="withdrawMethod" onchange="toggleWithdrawFields()">
             <option value="pago_movil">Bolívares — Pago Móvil (a tasa del día)</option>
-            <option value="usdt">USDT (TRC20 / BEP20)</option>
+            <option value="usdt">USDT (Binance Pay / TRC20 / BEP20)</option>
           </select>
         </div>
         <div class="field">
           <label>Monto a retirar (USDT)</label>
           <input type="number" id="withdrawAmount" step="0.01" min="5" placeholder="Ej. 10.00" oninput="calcWithdrawEquivalent()">
         </div>
-        <div class="field">
-          <label>Datos de destino (Teléfono, Banco, CI o Wallet USDT)</label>
-          <input type="text" id="withdrawDest" placeholder="Ej. 0412-1234567 / Banesco / V-12345678 o dirección TRC20">
+
+        <!-- Campos exclusivos para Pago Móvil -->
+        <div id="pmFields" class="grid-2">
+          <div class="field">
+            <label>Cédula / RIF</label>
+            <input type="text" id="pmCi" placeholder="Ej. V-12345678">
+          </div>
+          <div class="field">
+            <label>Teléfono</label>
+            <input type="tel" id="pmPhone" placeholder="Ej. 0412-1234567">
+          </div>
+          <div class="field" style="grid-column:1 / -1;">
+            <label>Banco</label>
+            <select id="pmBank">
+              <option value="">Selecciona un banco</option>
+              <option value="Banesco">Banesco</option>
+              <option value="Banco de Venezuela">Banco de Venezuela</option>
+              <option value="Mercantil">Mercantil</option>
+              <option value="BBVA Provincial">BBVA Provincial</option>
+              <option value="BNC">BNC</option>
+              <option value="Bancamiga">Bancamiga</option>
+              <option value="Otro">Otro</option>
+            </select>
+          </div>
         </div>
-        <div class="info-box" id="withdrawEquivBox">Recibirás aprox.: <strong>$0.00 USDT</strong></div>
+
+        <!-- Campos exclusivos para USDT -->
+        <div id="usdtFields" class="grid-2 hidden">
+          <div class="field">
+            <label>Red / Vía USDT</label>
+            <select id="usdtNetwork" onchange="updateUsdtPlaceholder(); calcWithdrawEquivalent();">
+              <option value="BINANCE_PAY">Binance Pay (ID / Correo)</option>
+              <option value="TRC20">TRC20 (Tron)</option>
+              <option value="BEP20">BEP20 (BNB Smart Chain)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label id="usdtWalletLabel">Binance ID (Pay ID) o Correo</label>
+            <input type="text" id="usdtWallet" placeholder="Ej. 123456789 o correo@binance.com">
+          </div>
+        </div>
+
+        <div class="info-box" id="withdrawEquivBox">Recibirás aprox.: <strong>0.00 Bs.</strong></div>
         <div class="row">
           <button id="withdrawBtn" onclick="submitWithdrawal()">Solicitar retiro</button>
         </div>
@@ -331,7 +370,7 @@
     }
     updatePotBox();
     updateMethodInfo();
-    calcWithdrawEquivalent();
+    toggleWithdrawFields();
   }
 
   function showTab(tab) {
@@ -395,7 +434,7 @@
     } else if (m === 'usdt') {
       amtLabel.textContent = 'Monto enviado (USDT)';
       rateWrap.classList.add('hidden');
-      box.innerHTML = '<strong>USDT:</strong> Red TRC20 / BEP20 | Wallet: <em>Tu dirección de billetera aquí</em>';
+      box.innerHTML = '<strong>USDT:</strong> Binance Pay (<em>ID / Correo</em>) o Red TRC20 / BEP20: <em>Tu dirección aquí</em>';
     } else if (m === 'transferencia') {
       amtLabel.textContent = 'Monto enviado (Bs.)';
       rateWrap.classList.remove('hidden');
@@ -456,6 +495,31 @@
     loadRecharges();
   }
 
+  function updateUsdtPlaceholder() {
+    const net = document.getElementById('usdtNetwork')?.value || 'BINANCE_PAY';
+    const lbl = document.getElementById('usdtWalletLabel');
+    const inp = document.getElementById('usdtWallet');
+    if (!lbl || !inp) return;
+
+    if (net === 'BINANCE_PAY') {
+      lbl.textContent = 'Binance ID (Pay ID) o Correo';
+      inp.placeholder = 'Ej. 123456789 o correo@binance.com';
+    } else {
+      lbl.textContent = 'Dirección de wallet USDT';
+      inp.placeholder = net === 'TRC20' ? 'Ej. T...' : 'Ej. 0x...';
+    }
+  }
+
+  function toggleWithdrawFields() {
+    const method = document.getElementById('withdrawMethod')?.value || 'pago_movil';
+    const pmFields = document.getElementById('pmFields');
+    const usdtFields = document.getElementById('usdtFields');
+    if (pmFields) pmFields.classList.toggle('hidden', method !== 'pago_movil');
+    if (usdtFields) usdtFields.classList.toggle('hidden', method !== 'usdt');
+    updateUsdtPlaceholder();
+    calcWithdrawEquivalent();
+  }
+
   function calcWithdrawEquivalent() {
     const method = document.getElementById('withdrawMethod')?.value || 'pago_movil';
     const amt = Number(document.getElementById('withdrawAmount')?.value || 0);
@@ -465,8 +529,29 @@
       const ves = amt * currentFxRate;
       box.innerHTML = `Recibirás aprox.: <strong>${ves.toFixed(2)} Bs.</strong> (a ${currentFxRate.toFixed(2)} Bs./USDT)`;
     } else {
-      box.innerHTML = `Recibirás aprox.: <strong>$${amt.toFixed(2)} USDT</strong>`;
+      const net = document.getElementById('usdtNetwork')?.value || 'BINANCE_PAY';
+      const netLabel = net === 'BINANCE_PAY' ? 'Binance Pay' : net;
+      box.innerHTML = `Recibirás aprox.: <strong>$${amt.toFixed(2)} USDT</strong> (${netLabel})`;
     }
+  }
+
+  function buildWithdrawDestination(method) {
+    if (method === 'pago_movil') {
+      const ci = document.getElementById('pmCi').value.trim();
+      const phone = document.getElementById('pmPhone').value.trim();
+      const bank = document.getElementById('pmBank').value.trim();
+      if (!ci || !phone || !bank) {
+        return { error: 'Completa Cédula/RIF, Teléfono y Banco para Pago Móvil.' };
+      }
+      return { value: `Pago Móvil | CI: ${ci} | Tel: ${phone} | Banco: ${bank}` };
+    }
+    const net = document.getElementById('usdtNetwork').value.trim() || 'BINANCE_PAY';
+    const wallet = document.getElementById('usdtWallet').value.trim();
+    if (!wallet) {
+      return { error: net === 'BINANCE_PAY' ? 'Ingresa tu Binance ID (Pay ID) o correo.' : 'Ingresa la dirección de wallet USDT.' };
+    }
+    const prefix = net === 'BINANCE_PAY' ? 'Binance Pay' : `USDT (${net})`;
+    return { value: `${prefix} | Destino: ${wallet}` };
   }
 
   async function submitWithdrawal() {
@@ -476,11 +561,11 @@
 
     const method = document.getElementById('withdrawMethod').value;
     const amount = Number(document.getElementById('withdrawAmount').value || 0);
-    const dest = document.getElementById('withdrawDest').value.trim();
+    const destRes = buildWithdrawDestination(method);
 
     if (amount < 5) { msg.textContent = 'El monto mínimo de retiro es $5.00 USDT.'; return; }
     if (amount > currentBalance) { msg.textContent = 'Saldo insuficiente para ese retiro.'; return; }
-    if (!dest) { msg.textContent = 'Ingresa los datos de destino para el pago.'; return; }
+    if (destRes.error) { msg.textContent = destRes.error; return; }
 
     btn.disabled = true;
     msg.textContent = 'Procesando solicitud...';
@@ -488,7 +573,7 @@
     const { error } = await sb.rpc('request_withdrawal', {
       p_method: method,
       p_amount_usdt: amount,
-      p_destination_info: dest
+      p_destination_info: destRes.value
     });
 
     btn.disabled = false;
@@ -496,7 +581,10 @@
 
     msg.textContent = '✅ Retiro solicitado y saldo congelado. Queda pendiente de pago.';
     document.getElementById('withdrawAmount').value = '';
-    document.getElementById('withdrawDest').value = '';
+    document.getElementById('pmCi').value = '';
+    document.getElementById('pmPhone').value = '';
+    document.getElementById('pmBank').value = '';
+    document.getElementById('usdtWallet').value = '';
     calcWithdrawEquivalent();
 
     await ensureActiveProfile(true);
