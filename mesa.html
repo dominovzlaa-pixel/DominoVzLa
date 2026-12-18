@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mesa de Dominó 2v2 — Vida Real</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-client.js"></script>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+  .container { width: 100%; max-width: 1120px; padding: 14px; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 18px; margin-top: 12px; }
+  h1 { margin: 0 0 12px 0; text-align: center; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center; margin-bottom: 10px; }
+  button { background: #10b981; color: #052e16; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 14px; }
+  button:hover { background: #34d399; }
+  button.sec { background: #334155; color: #f8fafc; }
+  button.next-btn { background: #f59e0b; color: #0f172a; font-size: 15px; padding: 11px 22px; }
+  button.next-btn:hover { background: #fbbf24; }
+  .stats { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; background: #0f172a; padding: 10px 14px; border-radius: 10px; font-size: 14px; margin-bottom: 10px; }
+
+  .mesa {
+    position: relative;
+    background-color: #0b5d3b;
+    background-image:
+      radial-gradient(circle at 50% 45%, rgba(34, 197, 94, 0.22) 0%, rgba(6, 78, 59, 0.45) 65%, rgba(3, 37, 28, 0.85) 100%),
+      repeating-linear-gradient(45deg, rgba(255,255,255,0.018) 0px, rgba(255,255,255,0.018) 2px, transparent 2px, transparent 6px),
+      repeating-linear-gradient(-45deg, rgba(0,0,0,0.03) 0px, rgba(0,0,0,0.03) 2px, transparent 2px, transparent 6px);
+    border: 10px solid #5c280c;
+    border-image: linear-gradient(135deg, #7c3a14 0%, #451a03 48%, #6b3110 100%) 1;
+    border-radius: 22px;
+    padding: 14px;
+    min-height: 550px;
+    display: grid;
+    grid-template-columns: 160px 1fr 160px;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: "score top players" "left center right" "hand hand hand";
+    gap: 8px;
+    align-items: center;
+    justify-items: center;
+    box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.55), 0 12px 28px rgba(0, 0, 0, 0.55);
+  }
+
+  .corner-score { grid-area: score; justify-self: start; align-self: start; z-index: 15; background: rgba(15, 23, 42, 0.94); border: 1px solid #475569; border-radius: 10px; padding: 8px 10px; font-size: 11.5px; line-height: 1.4; box-shadow: 0 4px 10px rgba(0,0,0,0.45); width: 100%; }
+  .corner-score .title { font-weight: 800; color: #fbbf24; margin-bottom: 2px; }
+  .corner-score .team-us { color: #6ee7b7; font-weight: 800; font-size: 12.5px; }
+  .corner-score .team-them { color: #fca5a5; font-weight: 800; font-size: 12.5px; }
+  .corner-history { margin-top: 4px; padding-top: 4px; border-top: 1px solid #334155; color: #cbd5e1; font-size: 10.5px; max-height: 54px; overflow-y: auto; }
+
+  .players-bar { grid-area: players; justify-self: end; align-self: start; z-index: 15; display: flex; flex-direction: column; gap: 4px; width: 100%; }
+  .mini-count { background: rgba(15, 23, 42, 0.85); border: 1px solid #475569; border-radius: 7px; padding: 4px 8px; font-size: 11px; color: #e2e8f0; text-align: right; }
+
+  .seat { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; background: rgba(15, 23, 42, 0.82); border: 2px solid #334155; border-radius: 12px; padding: 6px 10px; min-width: 116px; transition: all 0.2s ease; z-index: 12; }
+  .seat.top { grid-area: top; flex-direction: column; }
+  .seat.top-inner { display: flex; align-items: center; gap: 8px; }
+  .seat.left { grid-area: left; }
+  .seat.right { grid-area: right; }
+  .seat.active-seat { background: rgba(245, 158, 11, 0.24); border-color: #fbbf24; box-shadow: 0 0 18px rgba(251, 191, 36, 0.9); transform: scale(1.05); }
+  .seat-img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 2px solid #94a3b8; background: #1e293b; }
+  .seat.active-seat .seat-img { border-color: #fef08a; }
+  .seat-name { font-size: 12px; font-weight: 800; color: #f8fafc; max-width: 115px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seat.active-seat .seat-name { color: #fde68a; }
+  .seat-tiles { font-size: 11px; color: #cbd5e1; }
+  .revealed-hand { display: flex; gap: 3px; flex-wrap: wrap; justify-content: center; margin-top: 4px; max-width: 185px; }
+
+  .tile-back { width: 16px; height: 28px; background: linear-gradient(155deg, #fffdf8 0%, #efe6d2 100%); border: 1.5px solid #292524; border-radius: 3px; box-shadow: 0 2px 4px rgba(0,0,0,0.5); position: relative; }
+  .tile-back::after { content: ""; position: absolute; inset: 3px; border: 1px solid #d6c7a8; border-radius: 1.5px; }
+
+  .pass-stamp { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-12deg); background: rgba(220, 38, 38, 0.95); color: #ffffff; border: 2.5px solid #fecaca; padding: 4px 12px; border-radius: 6px; font-weight: 900; font-size: 15px; letter-spacing: 2px; box-shadow: 0 4px 14px rgba(0,0,0,0.65); z-index: 30; pointer-events: none; animation: stampPop 0.25s ease-out; }
+  @keyframes stampPop { 0% { transform: translate(-50%, -50%) rotate(-12deg) scale(1.5); opacity: 0; } 100% { transform: translate(-50%, -50%) rotate(-12deg) scale(1); opacity: 1; } }
+
+  .culebrilla-wrap { grid-area: center; position: relative; width: 100%; height: 320px; overflow: hidden; }
+  .culebrilla-wrap .domino-tile { position: absolute; }
+
+  .domino-tile { position: relative; background: linear-gradient(165deg, #fffefb 0%, #faf4e6 58%, #efe4cc 100%); color: #1c1917; border: 1.8px solid #292524; border-bottom-width: 3px; border-radius: 5px; box-shadow: 0 3px 6px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.9); user-select: none; display: flex; }
+  .domino-tile.board-h { width: 48px; height: 24px; flex-direction: row; }
+  .domino-tile.board-v { width: 24px; height: 48px; flex-direction: column; }
+  .domino-tile.board-h .pip-half { width: 50%; height: 100%; }
+  .domino-tile.board-h .pip-half:first-child { border-right: 1.8px solid #44403c; }
+  .domino-tile.board-v .pip-half { width: 100%; height: 50%; }
+  .domino-tile.board-v .pip-half:first-child { border-bottom: 1.8px solid #44403c; }
+
+  .domino-tile.mini-v { width: 20px; height: 38px; flex-direction: column; border-width: 1.5px; border-bottom-width: 2.5px; border-radius: 3px; }
+  .domino-tile.mini-v .pip-half { width: 100%; height: 50%; padding: 1px; }
+  .domino-tile.mini-v .pip-half:first-child { border-bottom: 1.5px solid #44403c; }
+  .domino-tile.mini-v .pip { width: 3px; height: 3px; }
+
+  .pip-half { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); padding: 2px; place-items: center; }
+  .pip { width: 4px; height: 4px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #3f3f46 0%, #111827 85%); box-shadow: inset 0 1px 1px rgba(0,0,0,0.6), 0 0.5px 0 rgba(255,255,255,0.6); }
+  .pip.pip-red { background: radial-gradient(circle at 30% 30%, #ef4444 0%, #991b1b 90%); box-shadow: inset 0 1px 1px rgba(0,0,0,0.5), 0 0.5px 0 rgba(255,255,255,0.6); }
+  .pip.empty { visibility: hidden; }
+
+  .domino-tile.end-l { border-color: #f59e0b; box-shadow: 0 0 9px rgba(245,158,11,0.9), 0 3px 6px rgba(0,0,0,0.5); }
+  .domino-tile.end-r { border-color: #38bdf8; box-shadow: 0 0 9px rgba(56,189,248,0.9), 0 3px 6px rgba(0,0,0,0.5); }
+  .domino-tile.origin-tile { background: linear-gradient(165deg, #fffdf0 0%, #fef3c7 100%); }
+
+  .hand-area { position: relative; grid-area: hand; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 12; }
+  .my-seat-tag { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: rgba(15, 23, 42, 0.88); border: 2px solid #475569; font-size: 12px; font-weight: 700; }
+  .my-seat-tag.active-seat { border-color: #fbbf24; background: rgba(245, 158, 11, 0.25); color: #fde68a; box-shadow: 0 0 14px rgba(251, 191, 36, 0.85); }
+  .my-seat-tag img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+
+  .hand { position: relative; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; padding: 10px; background: rgba(0,0,0,0.34); border-radius: 12px; min-height: 82px; width: 100%; align-items: center; }
+  .hand .domino-tile { width: 40px; height: 74px; flex-direction: column; }
+  .hand .domino-tile .pip-half { width: 100%; height: 50%; padding: 4px; }
+  .hand .domino-tile .pip-half:first-child { border-right: none; border-bottom: 1.8px solid #44403c; }
+  .hand .domino-tile .pip { width: 6.5px; height: 6.5px; }
+  .hand .domino-tile.playable { border-color: #22c55e; cursor: pointer; transform: translateY(-4px); box-shadow: 0 6px 14px rgba(34,197,94,0.65), 0 4px 8px rgba(0,0,0,0.5); }
+  .hand .domino-tile.playable:hover { transform: translateY(-9px); }
+
+  .summary-panel { background: #0f172a; border: 1px solid #f59e0b; border-radius: 12px; padding: 14px; margin-top: 12px; }
+  .summary-panel h3 { margin: 0 0 10px 0; color: #fbbf24; text-align: center; font-size: 16px; }
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .summary-card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 10px; }
+  .summary-card.winner-card { border-color: #22c55e; background: rgba(6, 78, 59, 0.45); }
+  .summary-card-head { display: flex; justify-content: space-between; font-weight: 800; font-size: 13px; margin-bottom: 6px; }
+  .summary-tiles { display: flex; gap: 4px; flex-wrap: wrap; min-height: 40px; align-items: center; }
+
+  .timer-box { background: #0f172a; border-radius: 8px; overflow: hidden; height: 12px; width: 100%; margin: 6px 0; }
+  .timer-bar { height: 100%; background: #10b981; transition: width 0.2s linear; }
+  .timer-bar.danger { background: #ef4444; }
+
+  .big-msg { text-align: center; font-weight: 800; font-size: 17px; padding: 8px 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(251, 191, 36, 0.35); color: #fde68a; min-height: 38px; display: flex; align-items: center; justify-content: center; }
+  .big-msg.pass-alert { background: rgba(127, 29, 29, 0.85); border-color: #f87171; color: #fecaca; font-size: 19px; }
+  .big-msg.my-turn { background: rgba(6, 78, 59, 0.9); border-color: #34d399; color: #a7f3d0; }
+
+  .hidden { display: none !important; }
+  .choice-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.75); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .choice-card { background: #1e293b; padding: 20px; border-radius: 12px; text-align: center; border: 1px solid #475569; max-width: 380px; }
+
+  @media (max-width: 780px) {
+    .mesa { grid-template-columns: 1fr; grid-template-rows: auto; grid-template-areas: "score" "top" "left" "center" "right" "hand"; min-height: auto; }
+    .seat.top, .seat.left, .seat.right { width: 100%; justify-content: center; }
+    .culebrilla-wrap { height: 290px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🁣 Mesa de Dominó 2v2</h1>
+
+  <div id="game" class="card">
+    <div class="stats">
+      <div>Saldo: <strong id="gBal">$0.00</strong></div>
+      <div>Mesa: <strong id="gBet">$10</strong> | Pozo: <strong id="gPot">$40</strong> | Casa (10%): <strong id="gRake">$4</strong></div>
+      <div>Meta: <strong id="gGoal">1 mano</strong></div>
+    </div>
+    <div class="row" style="justify-content:space-between; margin-bottom:2px;">
+      <span id="turnLabel" style="font-size:16px;font-weight:800;">Turno: ...</span>
+      <span style="font-size:15px;">Tiempo: <strong id="timerText">7s</strong></span>
+    </div>
+    <div class="timer-box"><div id="timerBar" class="timer-bar" style="width:100%"></div></div>
+    <div class="big-msg" id="gameMsg"></div>
+
+    <div class="mesa">
+      <div class="corner-score" id="cornerScore">
+        <div class="title">MARCADOR (Mano <span id="handNum">1</span>)</div>
+        <div class="team-us">Nosotros: <span id="cUs">0</span> pts</div>
+        <div class="team-them">Ellos: <span id="cThem">0</span> pts</div>
+        <div id="cDetail" style="color:#cbd5e1; margin-top:2px;">Sale: --</div>
+        <div class="corner-history" id="cHistory"></div>
+      </div>
+
+      <div class="seat top" id="seat-2">
+        <div class="top-inner">
+          <img class="seat-img" id="img-2" src="" alt="Pareja">
+          <div>
+            <div class="seat-name" id="name-2">Tu Pareja</div>
+            <div class="seat-tiles" id="tiles-2">7 fichas</div>
+          </div>
+        </div>
+        <div class="revealed-hand" id="rev-2"></div>
+      </div>
+
+      <div class="players-bar" id="playersBar"></div>
+
+      <div class="seat left" id="seat-1">
+        <img class="seat-img" id="img-1" src="" alt="Rival 1">
+        <div class="seat-name" id="name-1">Rival 1</div>
+        <div class="seat-tiles" id="tiles-1">7 fichas</div>
+        <div class="revealed-hand" id="rev-1"></div>
+      </div>
+
+      <div id="culebrillaBoard" class="culebrilla-wrap"></div>
+
+      <div class="seat right" id="seat-3">
+        <img class="seat-img" id="img-3" src="" alt="Rival 2">
+        <div class="seat-name" id="name-3">Rival 2</div>
+        <div class="seat-tiles" id="tiles-3">7 fichas</div>
+        <div class="revealed-hand" id="rev-3"></div>
+      </div>
+
+      <div class="hand-area">
+        <div class="my-seat-tag" id="seat-0">
+          <img id="img-0" src="" alt="Tú">
+          <span id="name-0">Jugador 1</span>
+          <span>(<span id="tiles-0">7</span> fichas)</span>
+        </div>
+        <div class="hand" id="myHand"></div>
+      </div>
+    </div>
+
+    <div id="handSummary" class="summary-panel hidden">
+      <h3 id="summaryTitle">Desglose de la mano</h3>
+      <div class="summary-grid" id="summaryGrid"></div>
+    </div>
+
+    <div class="row" style="margin-top:12px;">
+      <button class="sec" onclick="backToLobby()">Volver al Inicio / Lobby</button>
+      <button id="nextHandBtn" class="next-btn hidden" onclick="startNextHand()">Siguiente Mano ▶</button>
+    </div>
+  </div>
+</div>
+
+<div id="sideModal" class="choice-modal hidden">
+  <div class="choice-card">
+    <p>¿Por qué extremo quieres jugar la ficha?</p>
+    <div class="row">
+      <button onclick="resolveSide('left')">Izquierda (<span id="optL"></span>)</button>
+      <button onclick="resolveSide('right')">Derecha (<span id="optR"></span>)</button>
+      <button class="sec" onclick="cancelSide()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  function makeAvatarSvg(label, bg) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="40" fill="${bg}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="26" font-weight="bold">${label}</text></svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+
+  let playerName = 'Jugador 1';
+  let playerAvatar = makeAvatarSvg('TÚ', '#059669');
+  const avatars = {
+    0: () => playerAvatar,
+    1: () => makeAvatarSvg('R1', '#dc2626'),
+    2: () => makeAvatarSvg('P2', '#0284c7'),
+    3: () => makeAvatarSvg('R2', '#b45309')
+  };
+
+  let activeProfile = null;
+  let guestMode = true;
+  let balance = 0;
+  let bet = Number(sessionStorage.getItem('domino_bet') || 10);
+  let mode = sessionStorage.getItem('domino_mode') || 'single';
+  let currentMatchId = null;
+
+  let scoreUs = 0, scoreThem = 0, handCount = 1, lastWinnerTeam = null;
+  let handHistory = [];
+  let hands = [[],[],[],[]], chain = [], leftEnd = null, rightEnd = null;
+  let turn = 0, passCount = 0, active = false, timer = null, timeLeft = 7;
+  let pendingTileIdx = null;
+  let passTimers = {};
+  const botNames = { 1: 'Rival 1', 2: 'Tu Pareja', 3: 'Rival 2' };
+  function getName(p) { return p === 0 ? playerName : botNames[p]; }
+
+  const PIP_GRIDS = {
+    0: [0,0,0, 0,0,0, 0,0,0], 1: [0,0,0, 0,1,0, 0,0,0], 2: [1,0,0, 0,0,0, 0,0,1],
+    3: [1,0,0, 0,1,0, 0,0,1], 4: [1,0,1, 0,0,0, 1,0,1], 5: [1,0,1, 0,1,0, 1,0,1],
+    6: [1,0,1, 1,0,1, 1,0,1]
+  };
+
+  function buildPipHalf(val) {
+    const grid = PIP_GRIDS[val] || PIP_GRIDS[0];
+    const pipClass = (val === 1 || val === 6) ? 'pip pip-red' : 'pip';
+    return `<div class="pip-half">${grid.map(on => `<span class="${on ? pipClass : 'pip empty'}"></span>`).join('')}</div>`;
+  }
+
+  function createTileElement(v1, v2, extraClasses = '') {
+    const el = document.createElement('div');
+    el.className = `domino-tile ${extraClasses}`;
+    el.innerHTML = buildPipHalf(v1) + buildPipHalf(v2);
+    return el;
+  }
+
+  function updateBalUI() { document.getElementById('gBal').textContent = `$${balance.toFixed(2)}`; }
+
+  async function persistBalance() {
+    if (guestMode) setGuestBalance(balance);
+    else if (sb && activeProfile) await sb.from('profiles').update({ balance_usdt: balance }).eq('id', activeProfile.id);
+    updateBalUI();
+  }
+
+  async function createMatchDb() {
+    if (guestMode || !sb || !activeProfile) { currentMatchId = null; return; }
+    const pot = bet * 4, rake = pot * 0.10;
+    const { data } = await sb.from('matches').insert({
+      profile_id: activeProfile.id, bet_usdt: bet, pot_usdt: pot, rake_usdt: rake,
+      mode, score_us: 0, score_them: 0, won_match: false, payout_usdt: 0
+    }).select().single();
+    currentMatchId = data ? data.id : null;
+  }
+
+  async function recordHandDb(handNumber, reason, pointsEarned, wonHand) {
+    if (guestMode || !sb || !activeProfile || !currentMatchId) return;
+    await sb.from('match_hands').insert({
+      match_id: currentMatchId, profile_id: activeProfile.id, hand_number: handNumber,
+      reason: reason === 'domino' ? 'domino' : 'tranca', points_earned: pointsEarned, won_hand: wonHand
+    });
+  }
+
+  async function finalizeMatchDb(wonMatch, payoutUsdt) {
+    if (guestMode || !sb || !activeProfile || !currentMatchId) return;
+    await sb.from('matches').update({ score_us: scoreUs, score_them: scoreThem, won_match: wonMatch, payout_usdt: payoutUsdt }).eq('id', currentMatchId);
+  }
+
+  function backToLobby() {
+    clearInterval(timer); active = false;
+    window.location.href = 'index.html';
+  }
+
+  function renderFaceDownHands() {
+    [1, 2, 3].forEach(p => {
+      const box = document.getElementById(`rev-${p}`);
+      box.innerHTML = '';
+      for (let k = 0; k < hands[p].length; k++) {
+        const back = document.createElement('div'); back.className = 'tile-back'; box.appendChild(back);
+      }
+    });
+  }
+
+  function showPassStamp(p) {
+    const target = p === 0 ? document.getElementById('myHand') : document.getElementById(`seat-${p}`);
+    if (!target) return;
+    const old = target.querySelector('.pass-stamp'); if (old) old.remove();
+    if (passTimers[p]) clearTimeout(passTimers[p]);
+    const stamp = document.createElement('div'); stamp.className = 'pass-stamp'; stamp.textContent = 'PASO';
+    target.appendChild(stamp);
+    passTimers[p] = setTimeout(() => { if (stamp.parentNode) stamp.remove(); }, 1600);
+  }
+
+  function clearAllPassStamps() {
+    document.querySelectorAll('.pass-stamp').forEach(s => s.remove());
+    Object.values(passTimers).forEach(t => clearTimeout(t)); passTimers = {};
+  }
+
+  function setStatusMessage(text, type = 'normal') {
+    const box = document.getElementById('gameMsg');
+    box.textContent = text;
+    box.className = 'big-msg' + (type === 'pass' ? ' pass-alert' : (type === 'turn' ? ' my-turn' : ''));
+  }
+
+  function createDeck() {
+    const d = [];
+    for (let i = 0; i <= 6; i++) for (let j = i; j <= 6; j++) d.push([i, j]);
+    for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
+    return d;
+  }
+
+  function startNextHand() { handCount++; startHand(false); }
+
+  function startHand(isFirst) {
+    document.getElementById('nextHandBtn').classList.add('hidden');
+    [1, 2, 3].forEach(i => document.getElementById(`rev-${i}`).innerHTML = '');
+    document.getElementById('handSummary').classList.add('hidden');
+    clearAllPassStamps();
+
+    const deck = createDeck();
+    hands = [deck.slice(0,7), deck.slice(7,14), deck.slice(14,21), deck.slice(21,28)];
+    chain = []; leftEnd = null; rightEnd = null; passCount = 0; active = true;
+
+    if (isFirst) {
+      turn = 0;
+      for (let p = 0; p < 4; p++) if (hands[p].some(t => t[0] === 6 && t[1] === 6)) turn = p;
+    } else {
+      turn = lastWinnerTeam === 'us' ? 0 : 1;
+    }
+
+    document.getElementById('handNum').textContent = handCount;
+    document.getElementById('cUs').textContent = scoreUs;
+    document.getElementById('cThem').textContent = scoreThem;
+    document.getElementById('cDetail').textContent = `Sale: ${getName(turn)}`;
+    setStatusMessage(`Mano ${handCount} — Sale ${getName(turn)}`, turn === 0 ? 'turn' : 'normal');
+    render();
+    nextTurn();
+  }
+
+  function canPlay(tile) {
+    if (chain.length === 0) return true;
+    return tile[0] === leftEnd || tile[1] === leftEnd || tile[0] === rightEnd || tile[1] === rightEnd;
+  }
+
+  function hasAnyPlay(p) { return hands[p].some(t => canPlay(t)); }
+
+  function playTile(p, idx, side) {
+    const tile = hands[p].splice(idx, 1)[0];
+    if (chain.length === 0) {
+      chain.push({ a: tile[0], b: tile[1], dbl: tile[0] === tile[1], origin: true });
+      leftEnd = tile[0]; rightEnd = tile[1];
+    } else if (side === 'left') {
+      const outer = tile[0] === leftEnd ? tile[1] : tile[0];
+      chain.unshift({ a: outer, b: leftEnd, dbl: tile[0] === tile[1], origin: false });
+      leftEnd = outer;
+    } else {
+      const outer = tile[0] === rightEnd ? tile[1] : tile[0];
+      chain.push({ a: rightEnd, b: outer, dbl: tile[0] === tile[1], origin: false });
+      rightEnd = outer;
+    }
+    passCount = 0;
+    render();
+    if (hands[p].length === 0) return endHand(p, 'domino');
+    turn = (turn + 1) % 4;
+    nextTurn();
+  }
+
+  function revealAllHandsOnTable(pPts, highlightPlayer) {
+    [1, 2, 3].forEach(p => {
+      const box = document.getElementById(`rev-${p}`); box.innerHTML = '';
+      hands[p].forEach(t => box.appendChild(createTileElement(t[0], t[1], 'mini-v')));
+    });
+    const panel = document.getElementById('handSummary');
+    const grid = document.getElementById('summaryGrid');
+    const total = pPts[0] + pPts[1] + pPts[2] + pPts[3];
+    document.getElementById('summaryTitle').textContent = `Fichas volteadas y sumatoria — Total en mesa: ${total} pts`;
+    grid.innerHTML = '';
+    [0, 1, 2, 3].forEach(p => {
+      const card = document.createElement('div');
+      card.className = 'summary-card' + (p === highlightPlayer ? ' winner-card' : '');
+      const teamLabel = (p === 0 || p === 2) ? 'Nosotros' : 'Ellos';
+      card.innerHTML = `<div class="summary-card-head"><span>${p === highlightPlayer ? '⭐ ' : ''}${getName(p)} (${teamLabel})</span><span>${pPts[p]} pts</span></div><div class="summary-tiles" id="sum-tiles-${p}"></div>`;
+      grid.appendChild(card);
+      const tWrap = card.querySelector(`#sum-tiles-${p}`);
+      if (hands[p].length === 0) tWrap.innerHTML = '<span style="color:#6ee7b7;font-size:12px;font-weight:700;">Sin fichas (Dominó)</span>';
+      else hands[p].forEach(t => tWrap.appendChild(createTileElement(t[0], t[1], 'mini-v')));
+    });
+    panel.classList.remove('hidden');
+  }
+
+  async function endHand(winnerIdx, reason) {
+    clearInterval(timer); active = false;
+    const sumHand = h => h.reduce((s, t) => s + t[0] + t[1], 0);
+    const pPts = [0, 1, 2, 3].map(i => sumHand(hands[i]));
+    const totalAllPts = pPts[0] + pPts[1] + pPts[2] + pPts[3];
+
+    let usWonHand = false, keyPlayer = winnerIdx, baseText = '';
+    if (reason === 'domino') {
+      usWonHand = (winnerIdx === 0 || winnerIdx === 2);
+      if (usWonHand) scoreUs += totalAllPts; else scoreThem += totalAllPts;
+      baseText = `¡Dominó de ${getName(winnerIdx)}! +${totalAllPts} pts para ${usWonHand ? 'Nosotros' : 'Ellos'}.`;
+    } else {
+      let minPlayer = 0;
+      for (let i = 1; i < 4; i++) if (pPts[i] < pPts[minPlayer]) minPlayer = i;
+      keyPlayer = minPlayer; usWonHand = (minPlayer === 0 || minPlayer === 2);
+      if (usWonHand) scoreUs += totalAllPts; else scoreThem += totalAllPts;
+      baseText = `¡Cierre! Menos puntos: ${getName(minPlayer)} (${pPts[minPlayer]} pts). +${totalAllPts} pts para ${usWonHand ? 'Nosotros' : 'Ellos'}.`;
+    }
+
+    await recordHandDb(handCount, reason, totalAllPts, usWonHand);
+    lastWinnerTeam = usWonHand ? 'us' : 'them';
+    handHistory.unshift(`M${handCount}: ${usWonHand ? 'Nos' : 'Ellos'} +${totalAllPts}`);
+    document.getElementById('cHistory').innerHTML = handHistory.map(h => `<div>${h}</div>`).join('');
+    document.getElementById('cUs').textContent = scoreUs;
+    document.getElementById('cThem').textContent = scoreThem;
+    document.getElementById('cDetail').textContent = `Ganó: ${usWonHand ? 'Nosotros' : 'Ellos'}`;
+
+    revealAllHandsOnTable(pPts, keyPlayer);
+
+    const matchFinished = (mode === 'single') || (scoreUs >= 100) || (scoreThem >= 100);
+    if (matchFinished) {
+      const wonMatch = mode === 'single' ? usWonHand : (scoreUs >= 100);
+      const payout = wonMatch ? ((bet * 4) * 0.90) / 2 : 0;
+      if (wonMatch) {
+        balance += payout;
+        setStatusMessage(`${baseText} 🏆 ¡Victoria del equipo! Ganas $${payout.toFixed(2)} USDT.`, 'turn');
+      } else {
+        setStatusMessage(`${baseText} ❌ Fin de partida. Ganó el equipo rival.`, 'pass');
+      }
+      await persistBalance();
+      await finalizeMatchDb(wonMatch, payout);
+    } else {
+      setStatusMessage(`${baseText} Pulsa "Siguiente Mano".`, 'normal');
+      document.getElementById('nextHandBtn').classList.remove('hidden');
+    }
+    renderSeats();
+  }
+
+  function nextTurn() {
+    if (!active) return;
+    clearInterval(timer); timeLeft = 7;
+    document.getElementById('turnLabel').textContent = `Turno actual: ${getName(turn)}`;
+    document.getElementById('turnLabel').style.color = turn === 0 ? '#6ee7b7' : '#fbbf24';
+    updateTimerUI(); render();
+
+    if (!hasAnyPlay(turn)) {
+      const passingPlayer = turn;
+      showPassStamp(passingPlayer); passCount++;
+      setStatusMessage(`¡${getName(passingPlayer)} NO TIENE JUGADA — PASA!`, 'pass');
+      if (passCount >= 4) { setTimeout(() => { if (active) endHand(passingPlayer, 'tranca'); }, 750); return; }
+      turn = (turn + 1) % 4;
+      setTimeout(() => { if (active) nextTurn(); }, 950);
+      return;
+    }
+
+    setStatusMessage(turn === 0 ? `¡Es tu turno (${playerName})!` : `Turno de ${getName(turn)}...`, turn === 0 ? 'turn' : 'normal');
+    timer = setInterval(() => { timeLeft--; updateTimerUI(); if (timeLeft <= 0) { clearInterval(timer); autoMove(turn); } }, 1000);
+    if (turn !== 0) setTimeout(() => { if (active && turn !== 0) { clearInterval(timer); autoMove(turn); } }, 850);
+  }
+
+  function updateTimerUI() {
+    document.getElementById('timerText').textContent = `${timeLeft}s`;
+    const b = document.getElementById('timerBar');
+    b.style.width = `${(timeLeft/7)*100}%`;
+    b.className = 'timer-bar' + (timeLeft <= 3 ? ' danger' : '');
+  }
+
+  function autoMove(p) {
+    if (!active) return;
+    const valid = hands[p].map((t, i) => canPlay(t) ? i : -1).filter(i => i >= 0);
+    if (valid.length === 0) {
+      showPassStamp(p); passCount++; setStatusMessage(`¡${getName(p)} PASA!`, 'pass');
+      if (passCount >= 4) return endHand(p, 'tranca');
+      turn = (turn + 1) % 4; setTimeout(() => { if (active) nextTurn(); }, 850); return;
+    }
+    const idx = valid[0], tile = hands[p][idx];
+    const side = (chain.length === 0 || tile[0] === leftEnd || tile[1] === leftEnd) ? 'left' : 'right';
+    playTile(p, idx, side);
+  }
+
+  function onMyTileClick(idx) {
+    if (!active || turn !== 0) return;
+    const tile = hands[0][idx]; if (!canPlay(tile)) return;
+    if (chain.length === 0) return playTile(0, idx, 'left');
+    const matchL = tile[0] === leftEnd || tile[1] === leftEnd;
+    const matchR = tile[0] === rightEnd || tile[1] === rightEnd;
+    if (matchL && matchR && leftEnd !== rightEnd) {
+      pendingTileIdx = idx;
+      document.getElementById('optL').textContent = leftEnd; document.getElementById('optR').textContent = rightEnd;
+      document.getElementById('sideModal').classList.remove('hidden');
+    } else playTile(0, idx, matchL ? 'left' : 'right');
+  }
+
+  function resolveSide(side) {
+    document.getElementById('sideModal').classList.add('hidden');
+    if (pendingTileIdx !== null) { const idx = pendingTileIdx; pendingTileIdx = null; playTile(0, idx, side); }
+  }
+  function cancelSide() { document.getElementById('sideModal').classList.add('hidden'); pendingTileIdx = null; }
+
+  function renderSeats() {
+    for (let p = 0; p < 4; p++) {
+      document.getElementById(`seat-${p}`).classList.toggle('active-seat', active && turn === p);
+      if (p === 0) document.getElementById('tiles-0').textContent = hands[0].length;
+      else document.getElementById(`tiles-${p}`).textContent = `${hands[p].length} fichas`;
+    }
+    document.getElementById('playersBar').innerHTML = [1, 2, 3].map(i => `<div class="mini-count">${getName(i)}: <strong>${hands[i].length}</strong></div>`).join('');
+    if (active) renderFaceDownHands();
+  }
+
+  function renderCulebrilla() {
+    const wrap = document.getElementById('culebrillaBoard'); wrap.innerHTML = '';
+    if (chain.length === 0) return;
+    const W = wrap.clientWidth || 720, H = wrap.clientHeight || 320;
+    const hW = 48, hH = 24, vW = 24, vH = 48;
+    const rowY = [34, Math.floor(H / 2), H - 34];
+    const leftEdgeLimit = 22, rightEdgeLimit = W - 22;
+    const originIdx = Math.max(0, chain.findIndex(t => t.origin));
+    const placed = new Array(chain.length);
+
+    const dimsH = t => t.dbl ? { w: vW, h: vH, isV: true } : { w: hW, h: hH, isV: false };
+    const alignY = (r, h) => Math.floor(rowY[r] - h / 2);
+
+    const t0 = chain[originIdx], d0 = dimsH(t0);
+    placed[originIdx] = { x: Math.floor(W / 2 - d0.w / 2), y: alignY(1, d0.h), w: d0.w, h: d0.h, isV: d0.isV, v1: t0.a, v2: t0.b };
+
+    let rPrev = placed[originIdx], rStage = 'row1';
+    const row2Bottom = alignY(2, hH) + hH;
+    for (let i = originIdx + 1; i < chain.length; i++) {
+      const t = chain[i];
+      if (rStage === 'row1') {
+        const d = dimsH(t);
+        if (rPrev.x + rPrev.w + d.w > rightEdgeLimit) {
+          placed[i] = { x: rPrev.x + rPrev.w - vW, y: rPrev.y + rPrev.h, w: vW, h: vH, isV: true, v1: t.a, v2: t.b };
+          rPrev = placed[i]; rStage = 'colDown';
+        } else {
+          placed[i] = { x: rPrev.x + rPrev.w, y: alignY(1, d.h), w: d.w, h: d.h, isV: d.isV, v1: t.a, v2: t.b }; rPrev = placed[i];
+        }
+      } else if (rStage === 'colDown') {
+        if (rPrev.y + rPrev.h + vH <= row2Bottom) {
+          placed[i] = { x: rPrev.x, y: rPrev.y + rPrev.h, w: vW, h: vH, isV: true, v1: t.a, v2: t.b }; rPrev = placed[i];
+        } else {
+          rStage = 'row2'; const d = dimsH(t);
+          placed[i] = { x: rPrev.x - d.w, y: alignY(2, d.h), w: d.w, h: d.h, isV: d.isV, v1: t.b, v2: t.a }; rPrev = placed[i];
+        }
+      } else {
+        const d = dimsH(t);
+        placed[i] = { x: rPrev.x - d.w, y: alignY(2, d.h), w: d.w, h: d.h, isV: d.isV, v1: t.b, v2: t.a }; rPrev = placed[i];
+      }
+    }
+
+    let lPrev = placed[originIdx], lStage = 'row1';
+    const row0Top = alignY(0, hH);
+    for (let i = originIdx - 1; i >= 0; i--) {
+      const t = chain[i];
+      if (lStage === 'row1') {
+        const d = dimsH(t);
+        if (lPrev.x - d.w < leftEdgeLimit) {
+          placed[i] = { x: lPrev.x, y: lPrev.y - vH, w: vW, h: vH, isV: true, v1: t.a, v2: t.b };
+          lPrev = placed[i]; lStage = 'colUp';
+        } else {
+          placed[i] = { x: lPrev.x - d.w, y: alignY(1, d.h), w: d.w, h: d.h, isV: d.isV, v1: t.a, v2: t.b }; lPrev = placed[i];
+        }
+      } else if (lStage === 'colUp') {
+        if (lPrev.y - vH >= row0Top) {
+          placed[i] = { x: lPrev.x, y: lPrev.y - vH, w: vW, h: vH, isV: true, v1: t.a, v2: t.b }; lPrev = placed[i];
+        } else {
+          lStage = 'row0'; const d = dimsH(t);
+          placed[i] = { x: lPrev.x + lPrev.w, y: alignY(0, d.h), w: d.w, h: d.h, isV: d.isV, v1: t.b, v2: t.a }; lPrev = placed[i];
+        }
+      } else {
+        const d = dimsH(t);
+        placed[i] = { x: lPrev.x + lPrev.w, y: alignY(0, d.h), w: d.w, h: d.h, isV: d.isV, v1: t.b, v2: t.a }; lPrev = placed[i];
+      }
+    }
+
+    placed.forEach((pos, idx) => {
+      if (!pos) return;
+      const endClass = idx === 0 ? 'end-l' : (idx === chain.length - 1 ? 'end-r' : '');
+      const origClass = chain[idx].origin ? 'origin-tile' : '';
+      const el = createTileElement(pos.v1, pos.v2, `${pos.isV ? 'board-v' : 'board-h'} ${origClass} ${endClass}`);
+      el.style.left = `${pos.x}px`; el.style.top = `${pos.y}px`; wrap.appendChild(el);
+    });
+  }
+
+  function render() {
+    renderSeats(); renderCulebrilla();
+    const mh = document.getElementById('myHand');
+    const stamp = mh.querySelector('.pass-stamp'); mh.innerHTML = '';
+    if (stamp) mh.appendChild(stamp);
+    hands[0].forEach((t, i) => {
+      const ok = active && turn === 0 && canPlay(t);
+      const el = createTileElement(t[0], t[1], ok ? 'playable' : '');
+      if (ok) el.onclick = () => onMyTileClick(i);
+      mh.appendChild(el);
+    });
+  }
+
+  window.addEventListener('resize', () => { renderCulebrilla(); });
+
+  (async function boot() {
+    guestMode = isGuestSession();
+    if (guestMode) {
+      balance = getGuestBalance();
+      playerName = getGuestName();
+    } else {
+      const res = await getCurrentProfile();
+      if (!res || !res.profile) { window.location.href = 'index.html'; return; }
+      activeProfile = res.profile;
+      balance = Number(activeProfile.balance_usdt || 0);
+      playerName = activeProfile.username || 'Jugador';
+    }
+
+    if (balance < bet) {
+      alert(`Saldo insuficiente ($${balance.toFixed(2)}) para mesa de $${bet}.`);
+      window.location.href = 'index.html';
+      return;
+    }
+
+    balance -= bet;
+    await persistBalance();
+    await createMatchDb();
+
+    document.getElementById('gBet').textContent = `$${bet}`;
+    document.getElementById('gPot').textContent = `$${(bet*4).toFixed(2)}`;
+    document.getElementById('gRake').textContent = `$${(bet*0.4).toFixed(2)}`;
+    document.getElementById('gGoal').textContent = mode === 'single' ? '1 mano' : '100 pts';
+
+    for (let p = 0; p < 4; p++) {
+      document.getElementById(`img-${p}`).src = avatars[p]();
+      document.getElementById(`name-${p}`).textContent = getName(p);
+    }
+    startHand(true);
+  })();
+</script>
+</body>
+</html>
