@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dominó 2v2 — Inicio, Recargas e Historial</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-client.js"></script>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+  .container { width: 100%; max-width: 960px; padding: 16px; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 20px; margin-top: 14px; }
+  h1, h2, h3 { margin: 0 0 12px 0; text-align: center; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center; margin-bottom: 10px; }
+  button { background: #10b981; color: #052e16; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 14px; }
+  button:hover { background: #34d399; }
+  button:disabled { background: #475569; color: #94a3b8; cursor: not-allowed; }
+  button.sec { background: #334155; color: #f8fafc; }
+  button.sec.active { background: #f59e0b; color: #0f172a; }
+  input, select { background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 9px 12px; font-size: 14px; width: 100%; }
+  .auth-box { max-width: 460px; margin: 0 auto; background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; font-size: 13px; color: #cbd5e1; }
+  .stats { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: #0f172a; padding: 12px 14px; border-radius: 10px; font-size: 14px; margin-bottom: 12px; align-items: center; }
+  .badge-guest { background: #334155; color: #fde68a; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .badge-user { background: #065f46; color: #a7f3d0; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .tabs { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 14px; }
+  .panel { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+  .info-box { background: #1e293b; border: 1px solid #475569; border-radius: 8px; padding: 10px 12px; font-size: 13px; color: #e2e8f0; margin-bottom: 12px; line-height: 1.5; }
+  .history-item { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  .status-pending { color: #fbbf24; font-weight: 700; }
+  .status-approved { color: #34d399; font-weight: 700; }
+  .status-rejected { color: #f87171; font-weight: 700; }
+  .hidden { display: none !important; }
+  .msg { text-align: center; font-size: 13px; color: #fbbf24; margin-top: 8px; min-height: 18px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🁣 Mesa de Dominó 2v2</h1>
+
+  <!-- 1. PANTALLA DE ACCESO -->
+  <div id="authView" class="card">
+    <h2>Bienvenido — Elige cómo entrar</h2>
+    <div class="tabs">
+      <button class="sec active" id="tabLogin" onclick="switchAuth('login')">Iniciar sesión</button>
+      <button class="sec" id="tabRegister" onclick="switchAuth('register')">Registrarse</button>
+    </div>
+    <div class="auth-box">
+      <div class="field hidden" id="regNameWrap">
+        <label>Nombre de jugador</label>
+        <input type="text" id="regUsername" placeholder="Ej. Juan Miguel" maxlength="18">
+      </div>
+      <div class="field">
+        <label>Correo electrónico</label>
+        <input type="email" id="authEmail" placeholder="tu@correo.com">
+      </div>
+      <div class="field">
+        <label>Contraseña</label>
+        <input type="password" id="authPassword" placeholder="Mínimo 6 caracteres">
+      </div>
+      <div class="row" style="margin-bottom:0;">
+        <button id="authBtn" onclick="submitAuth()">Iniciar sesión</button>
+        <button class="sec" onclick="loginGuest()">Entrar como Invitado</button>
+      </div>
+      <div class="msg" id="authMsg"></div>
+      <p style="font-size:12px;color:#94a3b8;text-align:center;margin:10px 0 0 0;">
+        Al registrarte se guardan todas tus partidas, manos y recargas. Como invitado juegas con $50 de prueba sin historial permanente.
+      </p>
+    </div>
+  </div>
+
+  <!-- 2. PANEL PRINCIPAL (LOBBY + RECARGAS + HISTORIAL) -->
+  <div id="lobbyView" class="card hidden">
+    <div class="stats">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span id="userBadge" class="badge-guest">Invitado</span>
+        <strong id="userNameLabel">Jugador</strong>
+      </div>
+      <div>Saldo: <strong id="balLabel">$0.00</strong> USDT</div>
+      <button class="sec" style="padding:6px 12px;font-size:12px;" onclick="logout()">Salir</button>
+    </div>
+
+    <div class="tabs">
+      <button class="sec active" id="navMesa" onclick="showTab('mesa')">Jugar</button>
+      <button class="sec" id="navRecarga" onclick="showTab('recarga')">Recargar Saldo</button>
+      <button class="sec" id="navHistorial" onclick="showTab('historial')">Historial</button>
+    </div>
+
+    <!-- TAB: CONFIGURAR MESA -->
+    <div id="tabMesa" class="panel">
+      <h3>Configura tu Mesa 2v2</h3>
+      <div class="row">
+        <span>Entrada por jugador:</span>
+        <button class="sec bet-btn" onclick="pickBet(5, this)">$5</button>
+        <button class="sec bet-btn active" onclick="pickBet(10, this)">$10</button>
+        <button class="sec bet-btn" onclick="pickBet(20, this)">$20</button>
+        <button class="sec bet-btn" onclick="pickBet(50, this)">$50</button>
+      </div>
+      <div class="row">
+        <span>Formato:</span>
+        <button class="sec mode-btn active" onclick="pickMode('single', this)">Una sola mano</button>
+        <button class="sec mode-btn" onclick="pickMode('100', this)">A 100 puntos</button>
+      </div>
+      <div class="stats" id="potBox"></div>
+      <div class="row" style="margin-top:12px;">
+        <button id="goMesaBtn" onclick="goToMesa()">Entrar a la Mesa ▶</button>
+      </div>
+      <div class="msg" id="mesaMsg"></div>
+    </div>
+
+    <!-- TAB: RECARGAS -->
+    <div id="tabRecarga" class="panel hidden">
+      <h3>Recargar Saldo</h3>
+      <div id="guestRechargeWarn" class="info-box hidden">
+        Estás en modo invitado. Para registrar recargas reales (Pago Móvil, USDT, etc.) inicia sesión o regístrate.
+      </div>
+      <div id="rechargeForm">
+        <div class="field">
+          <label>Método de pago</label>
+          <select id="payMethod" onchange="updateMethodInfo()">
+            <option value="pago_movil">Bolívares — Pago Móvil</option>
+            <option value="usdt">USDT (TRC20 / BEP20)</option>
+            <option value="transferencia">Transferencia Bancaria</option>
+            <option value="zelle">Zelle (USD)</option>
+            <option value="promo">Saldo de Prueba / Bono</option>
+          </select>
+        </div>
+        <div class="info-box" id="methodDetails"></div>
+        <div class="row" style="justify-content:space-between;">
+          <div class="field" style="flex:1;min-width:160px;">
+            <label id="amtLabel">Monto enviado (Bs.)</label>
+            <input type="number" id="payAmount" step="0.01" min="1" placeholder="Ej. 500" oninput="calcEquivalent()">
+          </div>
+          <div class="field" style="flex:1;min-width:160px;" id="rateWrap">
+            <label>Tasa referencial (Bs./USDT)</label>
+            <input type="number" id="payRate" step="0.01" value="60" oninput="calcEquivalent()">
+          </div>
+        </div>
+        <div class="field">
+          <label>Número de referencia / Hash de transacción</label>
+          <input type="text" id="payRef" placeholder="Ej. 123456789 o hash USDT">
+        </div>
+        <div class="info-box" id="equivBox">Acreditación estimada: <strong>$0.00 USDT</strong></div>
+        <div class="row">
+          <button onclick="submitRecharge()">Enviar solicitud de recarga</button>
+        </div>
+        <div class="msg" id="rechargeMsg"></div>
+      </div>
+
+      <h3 style="margin-top:16px;">Mis recargas recientes</h3>
+      <div id="rechargeList" style="font-size:13px;color:#cbd5e1;">Sin registros aún.</div>
+    </div>
+
+    <!-- TAB: HISTORIAL -->
+    <div id="tabHistorial" class="panel hidden">
+      <h3>Historial de Partidas y Manos</h3>
+      <div id="historyList" style="font-size:13px;color:#cbd5e1;">Cargando...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let authMode = 'login';
+  let activeProfile = null;
+  let activeUser = null;
+  let selectedBet = 10;
+  let selectedMode = 'single';
+  let currentBalance = 0;
+
+  function switchAuth(m) {
+    authMode = m;
+    document.getElementById('tabLogin').classList.toggle('active', m === 'login');
+    document.getElementById('tabRegister').classList.toggle('active', m === 'register');
+    document.getElementById('regNameWrap').classList.toggle('hidden', m !== 'register');
+    document.getElementById('authBtn').textContent = m === 'login' ? 'Iniciar sesión' : 'Crear cuenta';
+    document.getElementById('authMsg').textContent = '';
+  }
+
+  async function submitAuth() {
+    const email = document.getElementById('authEmail').value.trim();
+    const password = document.getElementById('authPassword').value;
+    const username = document.getElementById('regUsername').value.trim() || email.split('@')[0] || 'Jugador';
+    const msg = document.getElementById('authMsg');
+    if (!email || !password) { msg.textContent = 'Completa correo y contraseña.'; return; }
+    if (!sb) { msg.textContent = 'No se pudo cargar Supabase.'; return; }
+
+    msg.textContent = 'Conectando...';
+    clearGuestSession();
+
+    if (authMode === 'register') {
+      const { error } = await sb.auth.signUp({ email, password });
+      if (error) { msg.textContent = error.message; return; }
+      const res = await getCurrentProfile();
+      if (res && res.profile) {
+        await sb.from('profiles').update({ username }).eq('id', res.profile.id);
+        activeUser = res.user;
+        activeProfile = { ...res.profile, username };
+        openLobby();
+      } else {
+        msg.textContent = 'Cuenta creada. Si tu proyecto requiere confirmar correo, revísalo e inicia sesión.';
+      }
+    } else {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) { msg.textContent = error.message; return; }
+      const res = await getCurrentProfile();
+      activeUser = res?.user || null;
+      activeProfile = res?.profile || null;
+      openLobby();
+    }
+  }
+
+  function loginGuest() {
+    saveGuestSession('Invitado', 50);
+    activeUser = null;
+    activeProfile = null;
+    openLobby();
+  }
+
+  async function logout() {
+    clearGuestSession();
+    if (sb) await sb.auth.signOut();
+    activeUser = null; activeProfile = null;
+    document.getElementById('lobbyView').classList.add('hidden');
+    document.getElementById('authView').classList.remove('hidden');
+  }
+
+  function openLobby() {
+    document.getElementById('authView').classList.add('hidden');
+    document.getElementById('lobbyView').classList.remove('hidden');
+    const guest = isGuestSession();
+    const badge = document.getElementById('userBadge');
+    const nameEl = document.getElementById('userNameLabel');
+
+    if (guest) {
+      badge.className = 'badge-guest';
+      badge.textContent = 'Invitado';
+      nameEl.textContent = getGuestName();
+      currentBalance = getGuestBalance();
+      document.getElementById('guestRechargeWarn').classList.remove('hidden');
+      document.getElementById('rechargeForm').classList.add('hidden');
+    } else {
+      badge.className = 'badge-user';
+      badge.textContent = 'Registrado';
+      nameEl.textContent = activeProfile?.username || activeUser?.email || 'Jugador';
+      currentBalance = Number(activeProfile?.balance_usdt || 0);
+      document.getElementById('guestRechargeWarn').classList.add('hidden');
+      document.getElementById('rechargeForm').classList.remove('hidden');
+    }
+    updatePotBox();
+    updateMethodInfo();
+  }
+
+  function showTab(tab) {
+    ['mesa','recarga','historial'].forEach(t => {
+      document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle('hidden', t !== tab);
+      document.getElementById('nav' + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle('active', t === tab);
+    });
+    if (tab === 'recarga') loadRecharges();
+    if (tab === 'historial') loadHistory();
+  }
+
+  function pickBet(val, el) {
+    selectedBet = val;
+    document.querySelectorAll('.bet-btn').forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+    updatePotBox();
+  }
+
+  function pickMode(val, el) {
+    selectedMode = val;
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+  }
+
+  function updatePotBox() {
+    document.getElementById('balLabel').textContent = `$${currentBalance.toFixed(2)}`;
+    const pot = selectedBet * 4, rake = pot * 0.10, prize = pot - rake;
+    document.getElementById('potBox').innerHTML =
+      `<div>Pozo (4 jug.): <strong>$${pot.toFixed(2)}</strong></div>
+       <div>Casa (10%): <strong>$${rake.toFixed(2)}</strong></div>
+       <div>Premio pareja: <strong>$${prize.toFixed(2)}</strong> ($${(prize/2).toFixed(2)} c/u)</div>`;
+    const btn = document.getElementById('goMesaBtn');
+    const msg = document.getElementById('mesaMsg');
+    if (currentBalance < selectedBet) {
+      btn.disabled = true;
+      msg.textContent = `Saldo insuficiente. Necesitas $${selectedBet.toFixed(2)} para entrar.`;
+    } else {
+      btn.disabled = false;
+      msg.textContent = '';
+    }
+  }
+
+  function goToMesa() {
+    if (currentBalance < selectedBet) return;
+    sessionStorage.setItem('domino_bet', String(selectedBet));
+    sessionStorage.setItem('domino_mode', selectedMode);
+    window.location.href = 'mesa.html';
+  }
+
+  function updateMethodInfo() {
+    const m = document.getElementById('payMethod').value;
+    const box = document.getElementById('methodDetails');
+    const amtLabel = document.getElementById('amtLabel');
+    const rateWrap = document.getElementById('rateWrap');
+
+    if (m === 'pago_movil') {
+      amtLabel.textContent = 'Monto enviado (Bs.)';
+      rateWrap.classList.remove('hidden');
+      box.innerHTML = '<strong>Pago Móvil (Bs.):</strong> Banco: <em>Tu Banco</em> | Teléfono: <em>0412-0000000</em> | RIF/CI: <em>V-00000000</em>';
+    } else if (m === 'usdt') {
+      amtLabel.textContent = 'Monto enviado (USDT)';
+      rateWrap.classList.add('hidden');
+      box.innerHTML = '<strong>USDT:</strong> Red TRC20 / BEP20 | Wallet: <em>Tu dirección de billetera aquí</em>';
+    } else if (m === 'transferencia') {
+      amtLabel.textContent = 'Monto enviado (Bs.)';
+      rateWrap.classList.remove('hidden');
+      box.innerHTML = '<strong>Transferencia Bancaria:</strong> Cuenta: <em>0102-0000-00-0000000000</em> | Titular: <em>Tu Nombre</em>';
+    } else if (m === 'zelle') {
+      amtLabel.textContent = 'Monto enviado (USD)';
+      rateWrap.classList.add('hidden');
+      box.innerHTML = '<strong>Zelle (USD):</strong> Correo: <em>tu-zelle@correo.com</em> | Titular: <em>Tu Nombre</em>';
+    } else {
+      amtLabel.textContent = 'Monto de prueba (USDT)';
+      rateWrap.classList.add('hidden');
+      box.innerHTML = '<strong>Saldo de Prueba:</strong> Registra un monto de prueba para validar el flujo de recargas.';
+    }
+    calcEquivalent();
+  }
+
+  function calcEquivalent() {
+    const m = document.getElementById('payMethod').value;
+    const amt = Number(document.getElementById('payAmount').value || 0);
+    const rate = Number(document.getElementById('payRate').value || 1);
+    const usdt = (m === 'pago_movil' || m === 'transferencia') ? (rate > 0 ? amt / rate : 0) : amt;
+    document.getElementById('equivBox').innerHTML = `Acreditación estimada: <strong>$${usdt.toFixed(2)} USDT</strong>`;
+    return usdt;
+  }
+
+  async function submitRecharge() {
+    const msg = document.getElementById('rechargeMsg');
+    if (isGuestSession() || !activeProfile || !sb) { msg.textContent = 'Debes iniciar sesión para recargar.'; return; }
+    const method = document.getElementById('payMethod').value;
+    const amt = Number(document.getElementById('payAmount').value || 0);
+    const rate = Number(document.getElementById('payRate').value || 0);
+    const ref = document.getElementById('payRef').value.trim();
+    if (amt <= 0) { msg.textContent = 'Ingresa un monto válido.'; return; }
+    if (!ref && method !== 'promo') { msg.textContent = 'Ingresa el número de referencia o hash.'; return; }
+
+    const currency = (method === 'pago_movil' || method === 'transferencia') ? 'VES' : (method === 'zelle' ? 'USD' : 'USDT');
+    const credited = Number(calcEquivalent().toFixed(2));
+
+    const { error } = await sb.from('recharges').insert({
+      profile_id: activeProfile.id,
+      method,
+      currency,
+      amount_input: amt,
+      rate_ves_usdt: currency === 'VES' ? rate : null,
+      amount_credited_usdt: credited,
+      reference_code: ref || 'PRUEBA',
+      status: 'pending'
+    });
+    if (error) { msg.textContent = 'Error: ' + error.message; return; }
+    msg.textContent = '✅ Solicitud enviada (Pendiente de verificación).';
+    document.getElementById('payAmount').value = '';
+    document.getElementById('payRef').value = '';
+    loadRecharges();
+  }
+
+  async function loadRecharges() {
+    const box = document.getElementById('rechargeList');
+    if (isGuestSession() || !activeProfile || !sb) { box.textContent = 'Inicia sesión para ver tus recargas.'; return; }
+    const { data } = await sb.from('recharges').select('*').eq('profile_id', activeProfile.id).order('created_at', { ascending: false }).limit(10);
+    if (!data || data.length === 0) { box.textContent = 'Aún no tienes solicitudes de recarga.'; return; }
+    box.innerHTML = data.map(r => {
+      const cls = r.status === 'approved' ? 'status-approved' : (r.status === 'rejected' ? 'status-rejected' : 'status-pending');
+      return `<div class="history-item">
+        <div><strong>${r.method.toUpperCase()}</strong> · ${r.amount_input} ${r.currency} → <strong>$${Number(r.amount_credited_usdt).toFixed(2)} USDT</strong></div>
+        <div class="${cls}">${r.status.toUpperCase()}</div>
+      </div>`;
+    }).join('');
+  }
+
+  async function loadHistory() {
+    const box = document.getElementById('historyList');
+    if (isGuestSession() || !activeProfile || !sb) { box.textContent = 'Modo invitado: regístrate para guardar tu historial.'; return; }
+    const { data } = await sb.from('matches').select('*, match_hands(*)').eq('profile_id', activeProfile.id).order('created_at', { ascending: false }).limit(15);
+    if (!data || data.length === 0) { box.textContent = 'Aún no tienes partidas registradas.'; return; }
+    box.innerHTML = data.map(m => `<div class="history-item">
+      <div><strong>${m.won_match ? '🏆 Ganada' : '❌ Perdida'}</strong> · Mesa $${m.bet_usdt} · ${m.mode === 'single' ? '1 mano' : 'A 100 pts'}</div>
+      <div>${m.score_us} - ${m.score_them} · Manos: ${(m.match_hands||[]).length} · Premio: $${Number(m.payout_usdt||0).toFixed(2)}</div>
+    </div>`).join('');
+  }
+
+  (async function init() {
+    if (isGuestSession()) { openLobby(); return; }
+    const res = await getCurrentProfile();
+    if (res && res.profile) {
+      activeUser = res.user;
+      activeProfile = res.profile;
+      openLobby();
+    }
+  })();
+</script>
+</body>
+</html>
