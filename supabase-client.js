@@ -31,7 +31,9 @@ function getGuestName() {
 }
 
 async function getCurrentProfile() {
-  if (!sb) return { user: null, profile: null, error: 'Cliente Supabase no inicializado' };
+  if (!sb) {
+    return { user: null, profile: null, error: 'Cliente Supabase no inicializado' };
+  }
 
   let { data: sessionData, error: sessionErr } = await sb.auth.getSession();
   let user = sessionData?.session?.user || null;
@@ -39,6 +41,11 @@ async function getCurrentProfile() {
   if (!user) {
     const { data: refreshed } = await sb.auth.refreshSession();
     user = refreshed?.session?.user || null;
+  }
+
+  if (!user) {
+    const { data: userData } = await sb.auth.getUser();
+    user = userData?.user || null;
   }
 
   if (!user) {
@@ -61,20 +68,23 @@ async function getCurrentProfile() {
   }
 
   const defaultName = user.email ? user.email.split('@')[0] : 'Jugador';
-  const { data: created, error: insertErr } = await sb
+  const { data: created, error: upsertErr } = await sb
     .from('profiles')
-    .insert({
-      auth_user_id: user.id,
-      username: defaultName,
-      is_guest: false,
-      balance_usdt: 0
-    })
+    .upsert(
+      {
+        auth_user_id: user.id,
+        username: defaultName,
+        is_guest: false,
+        balance_usdt: 0
+      },
+      { onConflict: 'auth_user_id' }
+    )
     .select()
     .single();
 
-  if (insertErr) {
-    console.error('Error creando profile:', insertErr);
-    return { user, profile: null, error: insertErr.message };
+  if (upsertErr) {
+    console.error('Error creando profile:', upsertErr);
+    return { user, profile: null, error: upsertErr.message };
   }
 
   return { user, profile: created, error: null };
