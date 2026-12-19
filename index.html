@@ -811,6 +811,7 @@
     const msg = document.getElementById('roomMsg');
     const { error } = await sb.rpc('start_room', { p_room_id: activeRoom.id });
     if (error) { msg.textContent = error.message; return; }
+    sessionStorage.removeItem('domino_practice_bots');
     activeRoom.status = 'playing';
     redirectToPlayingRoom();
   }
@@ -821,12 +822,13 @@
     msg.textContent = 'Iniciando mesa de práctica con bots para todos...';
     const { data, error } = await sb.rpc('start_room_with_bots', { p_room_id: activeRoom.id });
     if (error) { msg.textContent = error.message; return; }
-    activeRoom = data || { ...activeRoom, status: 'playing', room_type: 'practice_bots' };
+    activeRoom = data || { ...activeRoom, status: 'playing' };
+    sessionStorage.setItem('domino_practice_bots', '1');
     redirectToPlayingRoom();
   }
 
   function redirectToPlayingRoom() {
-    const isPractice = activeRoom.room_type === 'practice_bots';
+    const isPractice = activeRoom.room_type === 'practice_bots' || sessionStorage.getItem('domino_practice_bots') === '1';
     sessionStorage.setItem('domino_room_id', activeRoom.id);
     sessionStorage.setItem('domino_room_code', activeRoom.code);
     sessionStorage.setItem('domino_room_type', activeRoom.room_type || selectedRoomType);
