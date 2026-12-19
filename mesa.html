@@ -142,7 +142,7 @@
   <div id="game" class="card">
     <div class="stats">
       <div>Saldo: <strong id="gBal">$0.00</strong></div>
-      <div>Mesa: <strong id="gBet">$10</strong> | Pozo: <strong id="gPot">$40</strong> | Casa (10%): <strong id="gRake">$4</strong></div>
+      <div id="gPotInfo">Mesa: <strong id="gBet">$10</strong> | Pozo: <strong id="gPot">$40</strong> | Casa (10%): <strong id="gRake">$4</strong></div>
       <div>Meta: <strong id="gGoal">1 mano</strong></div>
     </div>
     <div class="row" style="justify-content:space-between; margin-bottom:2px;">
@@ -240,6 +240,8 @@
 
   let activeProfile = null;
   let guestMode = true;
+  let activeRoomId = sessionStorage.getItem('domino_room_id') || null;
+  let isRealMatch = false; // Solo true si es sala real con jugadores reales (no bots ni invitado)
   let balance = 0;
   let bet = Number(sessionStorage.getItem('domino_bet') || 10);
   let mode = sessionStorage.getItem('domino_mode') || 'single';
@@ -278,13 +280,14 @@
   function updateBalUI() { document.getElementById('gBal').textContent = `$${balance.toFixed(2)}`; }
 
   async function finishAndSettleMatch({ betUsdt, mode: matchMode, wonMatch, scoreUs: sUs, scoreThem: sThem, hands: recordedHands = [] }) {
-    if (isGuestSession()) {
-      const cur = getGuestBalance();
-      const pot = betUsdt * 4;
-      const prize = wonMatch ? (pot * 0.90) / 2 : 0;
-      const nextBal = Number((cur - betUsdt + prize).toFixed(2));
-      setGuestBalance(nextBal);
-      return { ok: true, new_balance_usdt: nextBal, payout_usdt: prize };
+    // Blindaje: mesas con bots o invitado son SOLO de práctica (sin cobro ni premio real)
+    if (!isRealMatch) {
+      return {
+        ok: true,
+        practice: true,
+        new_balance_usdt: balance,
+        payout_usdt: 0
+      };
     }
 
     const { data, error } = await sb.rpc('settle_match', {
@@ -301,7 +304,7 @@
       return { ok: false, error: error.message };
     }
 
-    return { ok: true, ...(data || {}) };
+    return { ok: true, practice: false, ...(data || {}) };
   }
 
   function backToLobby() {
@@ -480,7 +483,13 @@
           hands: handsLog
         });
 
-        if (settled.ok) {
+        if (settled.ok && settled.practice) {
+          if (wonMatch) {
+            setStatusMessage(`${baseText} 🏆 ¡Ganaste la mesa de práctica! (Sin cobro ni premio real).`, 'turn');
+          } else {
+            setStatusMessage(`${baseText} ❌ Fin de la mesa de práctica. (Sin cobro ni premio real).`, 'pass');
+          }
+        } else if (settled.ok) {
           currentMatchId = settled.match_id || null;
           balance = Number(settled.new_balance_usdt ?? balance);
           const payout = Number(settled.payout_usdt ?? fallbackPrize);
@@ -665,6 +674,8 @@
 
   (async function boot() {
     guestMode = isGuestSession();
+    isRealMatch = Boolean(activeRoomId) && !guestMode;
+
     if (guestMode) {
       balance = getGuestBalance();
       playerName = getGuestName();
@@ -676,7 +687,7 @@
       playerName = activeProfile.username || 'Jugador';
     }
 
-    if (balance < bet) {
+    if (isRealMatch && balance < bet) {
       alert(`Saldo insuficiente ($${balance.toFixed(2)}) para mesa de $${bet}.`);
       window.location.href = 'index.html';
       return;
@@ -684,9 +695,13 @@
 
     updateBalUI();
 
-    document.getElementById('gBet').textContent = `$${bet}`;
-    document.getElementById('gPot').textContent = `$${(bet*4).toFixed(2)}`;
-    document.getElementById('gRake').textContent = `$${(bet*0.4).toFixed(2)}`;
+    const potInfo = document.getElementById('gPotInfo');
+    if (isRealMatch) {
+      potInfo.innerHTML = `Mesa: <strong id="gBet">$${bet}</strong> | Pozo: <strong id="gPot">$${(bet*4).toFixed(2)}</strong> | Casa (10%): <strong id="gRake">$${(bet*0.4).toFixed(2)}</strong>`;
+    } else {
+      potInfo.innerHTML = `<strong style="color:#fde68a;">Mesa de Práctica (Sin cobro ni premio real)</strong>`;
+    }
+
     document.getElementById('gGoal').textContent = mode === 'single' ? '1 mano' : '100 pts';
 
     for (let p = 0; p < 4; p++) {
