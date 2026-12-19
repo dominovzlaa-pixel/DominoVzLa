@@ -285,7 +285,7 @@
   let handHistory = [];
   let hands = [[],[],[],[]], chain = [], leftEnd = null, rightEnd = null;
   let turn = 0, passCount = 0, active = false, timer = null, timeLeft = 7;
-  let liveTurnTimer = null, liveTurnKey = '', autoPlayInFlight = false;
+  let liveTurnTimer = null, liveTurnKey = '', staleTurnTimer = null, autoPlayInFlight = false;
   let pendingTileIdx = null;
   let passTimers = {};
   const botNames = { 1: 'Rival 1', 2: 'Tu Pareja', 3: 'Rival 2' };
@@ -302,6 +302,10 @@
     if (liveTurnTimer) {
       clearInterval(liveTurnTimer);
       liveTurnTimer = null;
+    }
+    if (staleTurnTimer) {
+      clearTimeout(staleTurnTimer);
+      staleTurnTimer = null;
     }
   }
 
@@ -329,6 +333,24 @@
     }
   }
 
+  function scheduleServerFallbackTurn() {
+    if (staleTurnTimer) {
+      clearTimeout(staleTurnTimer);
+      staleTurnTimer = null;
+    }
+    if (!isRealMatch || !active || !sb || !activeRoomId) return;
+    staleTurnTimer = setTimeout(async () => {
+      if (!active || !isRealMatch || turn === mySeat || autoPlayInFlight) return;
+      autoPlayInFlight = true;
+      try {
+        const { data, error } = await sb.rpc('auto_play_room_turn', { p_room_id: activeRoomId });
+        if (!error && data) applyLiveMatchState(data);
+      } finally {
+        autoPlayInFlight = false;
+      }
+    }, 9000);
+  }
+
   function startLiveTurnTimer(resetToFull = true) {
     stopLiveTurnTimer();
     if (!active) {
@@ -342,10 +364,14 @@
       timeLeft = Math.max(0, timeLeft - 1);
       updateTimerUI();
       if (timeLeft <= 0) {
-        stopLiveTurnTimer();
+        if (liveTurnTimer) {
+          clearInterval(liveTurnTimer);
+          liveTurnTimer = null;
+        }
         await autoPlayMyLiveTurn();
       }
     }, 1000);
+    scheduleServerFallbackTurn();
   }
 
   async function tryLockLandscape() {
