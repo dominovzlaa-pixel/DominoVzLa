@@ -39,13 +39,8 @@
   .section-label { font-size: 13px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0 8px 0; text-align: center; }
   .room-types-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
   .room-type-card {
-    border-radius: 12px;
-    padding: 14px 12px;
-    text-align: center;
-    cursor: pointer;
-    border: 2px solid transparent;
-    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
-    color: #fff;
+    border-radius: 12px; padding: 14px 12px; text-align: center; cursor: pointer;
+    border: 2px solid transparent; transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease; color: #fff;
   }
   .room-type-card:hover { transform: translateY(-3px); }
   .room-type-card.active { border-color: #fde047; box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.35), 0 8px 18px rgba(0,0,0,0.45); transform: translateY(-2px); }
@@ -61,25 +56,32 @@
   .stake-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px; }
   .stake-card {
     background: linear-gradient(155deg, #1e293b 0%, #0f172a 100%);
-    border: 2px solid #334155;
-    border-radius: 12px;
-    padding: 14px 10px;
-    text-align: center;
-    cursor: pointer;
-    transition: all 0.15s ease;
+    border: 2px solid #334155; border-radius: 12px; padding: 14px 10px; text-align: center; cursor: pointer; transition: all 0.15s ease;
   }
   .stake-card:hover { border-color: #64748b; transform: translateY(-2px); }
   .stake-card.active {
     background: linear-gradient(155deg, rgba(245, 158, 11, 0.22) 0%, #0f172a 100%);
-    border-color: #f59e0b;
-    box-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
+    border-color: #f59e0b; box-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
   }
   .stake-badge { font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; }
   .stake-card.active .stake-badge { color: #fde68a; }
   .stake-amount { font-size: 24px; font-weight: 900; color: #f8fafc; margin: 4px 0; }
   .stake-pot { font-size: 11.5px; color: #6ee7b7; font-weight: 600; }
-
   .code-box { background: #1e293b; border: 1px dashed #f59e0b; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+
+  /* SALA DE ESPERA 4 ASIENTOS */
+  .table-seats-grid { display: grid; grid-template-columns: repeat(2, minmax(190px, 1fr)); gap: 12px; margin: 12px 0; }
+  .seat-card {
+    background: #1e293b; border: 2px solid #475569; border-radius: 12px; padding: 14px;
+    text-align: center; cursor: pointer; transition: all 0.15s ease;
+  }
+  .seat-card:hover:not(.taken-other) { border-color: #10b981; transform: translateY(-2px); }
+  .seat-card.mine { border-color: #f59e0b; background: rgba(245, 158, 11, 0.14); }
+  .seat-card.taken-other { border-color: #64748b; opacity: 0.85; cursor: not-allowed; }
+  .seat-pair { font-size: 11px; text-transform: uppercase; color: #94a3b8; font-weight: 700; }
+  .seat-num { font-size: 17px; font-weight: 800; margin: 4px 0; }
+  .seat-player { font-size: 13px; color: #34d399; font-weight: 700; }
+  .seat-empty { font-size: 13px; color: #cbd5e1; }
 </style>
 </head>
 <body>
@@ -137,95 +139,114 @@
 
     <!-- TAB: CONFIGURAR MESA -->
     <div id="tabMesa" class="panel">
-      <h3>Elige tu Sala de Dominó 2v2</h3>
+      <div id="lobbySetupBox">
+        <h3>Elige tu Sala de Dominó 2v2</h3>
 
-      <div class="section-label">1. Tipo de sala</div>
-      <div class="room-types-grid">
-        <div class="room-type-card rt-blue active" data-type="random" onclick="pickRoomType('random', this)">
-          <div class="rt-icon">🎲</div>
-          <div class="rt-title">Sala Aleatoria</div>
-          <div class="rt-sub">Emparejamiento rápido</div>
-        </div>
-        <div class="room-type-card rt-green" data-type="public" onclick="pickRoomType('public', this)">
-          <div class="rt-icon">🌐</div>
-          <div class="rt-title">Sala Pública</div>
-          <div class="rt-sub">Abierta para todos</div>
-        </div>
-        <div class="room-type-card rt-orange" data-type="private" onclick="pickRoomType('private', this)">
-          <div class="rt-icon">🔒</div>
-          <div class="rt-title">Sala Privada</div>
-          <div class="rt-sub">Crea código para amigos</div>
-        </div>
-        <div class="room-type-card rt-purple" data-type="join" onclick="pickRoomType('join', this)">
-          <div class="rt-icon">🔎</div>
-          <div class="rt-title">Buscar Sala</div>
-          <div class="rt-sub">Únete con un código</div>
-        </div>
-      </div>
-
-      <!-- Caja dinámica para código de sala privada / buscar sala -->
-      <div id="roomCodeBox" class="code-box hidden">
-        <div id="privateRoomInfo" class="hidden" style="text-align:center;">
-          <div style="font-size:13px;color:#fde68a;margin-bottom:6px;">Comparte este código con tus amigos para que entren a tu mesa:</div>
-          <div class="row" style="margin-bottom:0;">
-            <strong id="generatedRoomCode" style="font-size:20px;letter-spacing:3px;color:#fff;">------</strong>
-            <button class="sec" style="padding:6px 12px;font-size:12px;" onclick="generateRoomCode()">Nuevo código</button>
+        <div class="section-label">1. Tipo de sala</div>
+        <div class="room-types-grid">
+          <div class="room-type-card rt-blue active" data-type="random" onclick="pickRoomType('random', this)">
+            <div class="rt-icon">🎲</div>
+            <div class="rt-title">Sala Aleatoria</div>
+            <div class="rt-sub">Emparejamiento rápido</div>
+          </div>
+          <div class="room-type-card rt-green" data-type="public" onclick="pickRoomType('public', this)">
+            <div class="rt-icon">🌐</div>
+            <div class="rt-title">Sala Pública</div>
+            <div class="rt-sub">Elige asiento en vivo</div>
+          </div>
+          <div class="room-type-card rt-orange" data-type="private" onclick="pickRoomType('private', this)">
+            <div class="rt-icon">🔒</div>
+            <div class="rt-title">Sala Privada</div>
+            <div class="rt-sub">Crea código para amigos</div>
+          </div>
+          <div class="room-type-card rt-purple" data-type="join" onclick="pickRoomType('join', this)">
+            <div class="rt-icon">🔎</div>
+            <div class="rt-title">Buscar Sala</div>
+            <div class="rt-sub">Únete con un código</div>
           </div>
         </div>
-        <div id="joinRoomInfo" class="hidden">
+
+        <div id="roomCodeBox" class="code-box hidden">
+          <div id="privateRoomInfo" class="hidden" style="text-align:center;">
+            <div style="font-size:13px;color:#fde68a;margin-bottom:6px;">Comparte este código con tus amigos para que entren a tu mesa:</div>
+            <div class="row" style="margin-bottom:0;">
+              <strong id="generatedRoomCode" style="font-size:20px;letter-spacing:3px;color:#fff;">------</strong>
+              <button class="sec" style="padding:6px 12px;font-size:12px;" onclick="generateRoomCode()">Nuevo código</button>
+            </div>
+          </div>
+          <div id="joinRoomInfo" class="hidden">
+            <div class="field" style="margin-bottom:0;">
+              <label>Ingresa el código de la sala</label>
+              <input type="text" id="joinRoomCode" placeholder="Ej. DOM-4821" maxlength="12" style="text-transform:uppercase;text-align:center;font-weight:700;letter-spacing:2px;">
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label">2. Selecciona una sala (entrada por jugador)</div>
+        <div class="stake-grid">
+          <div class="stake-card" onclick="pickBet(5, this)">
+            <div class="stake-badge">Sala Bronce</div>
+            <div class="stake-amount">$5</div>
+            <div class="stake-pot">Pozo: $20</div>
+          </div>
+          <div class="stake-card active" onclick="pickBet(10, this)">
+            <div class="stake-badge">Sala Plata</div>
+            <div class="stake-amount">$10</div>
+            <div class="stake-pot">Pozo: $40</div>
+          </div>
+          <div class="stake-card" onclick="pickBet(20, this)">
+            <div class="stake-badge">Sala Oro</div>
+            <div class="stake-amount">$20</div>
+            <div class="stake-pot">Pozo: $80</div>
+          </div>
+          <div class="stake-card" onclick="pickBet(50, this)">
+            <div class="stake-badge">Sala VIP</div>
+            <div class="stake-amount">$50</div>
+            <div class="stake-pot">Pozo: $200</div>
+          </div>
+          <div class="stake-card" id="customStakeCard" onclick="pickCustomBet(this)">
+            <div class="stake-badge">Personalizada</div>
+            <div class="stake-amount" style="font-size:20px;">Monto Libre</div>
+            <div class="stake-pot">Tú eliges ($)</div>
+          </div>
+        </div>
+
+        <div id="customBetWrap" class="hidden" style="max-width:300px;margin:0 auto 12px auto;">
           <div class="field" style="margin-bottom:0;">
-            <label>Ingresa el código de la sala</label>
-            <input type="text" id="joinRoomCode" placeholder="Ej. DOM-4821" maxlength="12" style="text-transform:uppercase;text-align:center;font-weight:700;letter-spacing:2px;">
+            <label>Monto de entrada personalizado (USDT)</label>
+            <input type="number" id="customBetInput" min="1" step="0.5" placeholder="Ej. 15" oninput="applyCustomBet()">
           </div>
         </div>
+
+        <div class="row">
+          <span>Formato:</span>
+          <button class="sec mode-btn active" onclick="pickMode('single', this)">Una sola mano</button>
+          <button class="sec mode-btn" onclick="pickMode('100', this)">A 100 puntos</button>
+        </div>
+        <div class="stats" id="potBox"></div>
+        <div class="row" style="margin-top:12px;">
+          <button id="goMesaBtn" onclick="goToMesa()">Entrar a la Mesa ▶</button>
+        </div>
+        <div class="msg" id="mesaMsg"></div>
       </div>
 
-      <div class="section-label">2. Selecciona una sala (entrada por jugador)</div>
-      <div class="stake-grid">
-        <div class="stake-card" onclick="pickBet(5, this)">
-          <div class="stake-badge">Sala Bronce</div>
-          <div class="stake-amount">$5</div>
-          <div class="stake-pot">Pozo: $20</div>
+      <!-- SALA DE ESPERA EN TIEMPO REAL (4 ASIENTOS ELEGIBLES) -->
+      <div id="roomWaitingBox" class="hidden">
+        <h3>Sala de Espera — Elige tu Asiento</h3>
+        <div class="info-box" style="text-align:center;">
+          Código: <strong id="waitRoomCode">---</strong> · Entrada: <strong id="waitRoomBet">$0</strong> · Formato: <strong id="waitRoomMode">---</strong> · Ocupados: <strong id="waitRoomCount">0 / 4</strong>
+          <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Pareja A: Asientos 0 y 2 (frente a frente) · Pareja B: Asientos 1 y 3 (frente a frente)</div>
         </div>
-        <div class="stake-card active" onclick="pickBet(10, this)">
-          <div class="stake-badge">Sala Plata</div>
-          <div class="stake-amount">$10</div>
-          <div class="stake-pot">Pozo: $40</div>
-        </div>
-        <div class="stake-card" onclick="pickBet(20, this)">
-          <div class="stake-badge">Sala Oro</div>
-          <div class="stake-amount">$20</div>
-          <div class="stake-pot">Pozo: $80</div>
-        </div>
-        <div class="stake-card" onclick="pickBet(50, this)">
-          <div class="stake-badge">Sala VIP</div>
-          <div class="stake-amount">$50</div>
-          <div class="stake-pot">Pozo: $200</div>
-        </div>
-        <div class="stake-card" id="customStakeCard" onclick="pickCustomBet(this)">
-          <div class="stake-badge">Personalizada</div>
-          <div class="stake-amount" style="font-size:20px;">Monto Libre</div>
-          <div class="stake-pot">Tú eliges ($)</div>
-        </div>
-      </div>
 
-      <div id="customBetWrap" class="hidden" style="max-width:300px;margin:0 auto 12px auto;">
-        <div class="field" style="margin-bottom:0;">
-          <label>Monto de entrada personalizado (USDT)</label>
-          <input type="number" id="customBetInput" min="1" step="0.5" placeholder="Ej. 15" oninput="applyCustomBet()">
-        </div>
-      </div>
+        <div class="table-seats-grid" id="seatsGrid"></div>
 
-      <div class="row">
-        <span>Formato:</span>
-        <button class="sec mode-btn active" onclick="pickMode('single', this)">Una sola mano</button>
-        <button class="sec mode-btn" onclick="pickMode('100', this)">A 100 puntos</button>
+        <div class="row" style="margin-top:12px;">
+          <button class="sec" onclick="leaveCurrentSeat()">Levantarse</button>
+          <button id="startRoomBtn" class="hidden" onclick="startCurrentRoom()" disabled>Iniciar Partida (4/4)</button>
+          <button class="sec" onclick="exitRoomWaiting()">Salir de la sala</button>
+        </div>
+        <div class="msg" id="roomMsg"></div>
       </div>
-      <div class="stats" id="potBox"></div>
-      <div class="row" style="margin-top:12px;">
-        <button id="goMesaBtn" onclick="goToMesa()">Entrar a la Mesa ▶</button>
-      </div>
-      <div class="msg" id="mesaMsg"></div>
     </div>
 
     <!-- TAB: RECARGAS -->
@@ -293,7 +314,6 @@
           <input type="number" id="withdrawAmount" step="0.01" min="5" placeholder="Ej. 10.00" oninput="calcWithdrawEquivalent()">
         </div>
 
-        <!-- Campos exclusivos para Pago Móvil -->
         <div id="pmFields" class="grid-2">
           <div class="field">
             <label>Cédula / RIF</label>
@@ -318,7 +338,6 @@
           </div>
         </div>
 
-        <!-- Campos exclusivos para USDT -->
         <div id="usdtFields" class="grid-2 hidden">
           <div class="field">
             <label>Red / Vía USDT</label>
@@ -364,6 +383,9 @@
   let currentBalance = 0;
   let currentFxRate = 60;
 
+  let activeRoom = null;
+  let roomChannel = null;
+
   async function loadFxRate() {
     if (!sb) return currentFxRate;
     const { data, error } = await sb
@@ -388,7 +410,7 @@
   async function ensureActiveProfile(forceRefresh = false) {
     if (isGuestSession() || !sb) return null;
     if (activeProfile && activeUser && !forceRefresh) return activeProfile;
-    const res = await getCurrentProfile();
+    const res = await getCurrentProfile(forceRefresh);
     if (res && res.profile) {
       activeUser = res.user;
       activeProfile = res.profile;
@@ -453,6 +475,7 @@
   }
 
   async function logout() {
+    cleanupRoomChannel();
     clearGuestSession();
     if (sb) await sb.auth.signOut();
     activeUser = null; activeProfile = null;
@@ -547,8 +570,7 @@
     el.classList.add('active');
     document.getElementById('customBetWrap').classList.remove('hidden');
     const input = document.getElementById('customBetInput');
-    if (Number(input.value) >= 1) selectedBet = Number(input.value);
-    else selectedBet = 0;
+    selectedBet = Number(input.value) >= 1 ? Number(input.value) : 0;
     input.focus();
     updatePotBox();
   }
@@ -586,26 +608,201 @@
     }
   }
 
-  function goToMesa() {
+  async function goToMesa() {
+    const msg = document.getElementById('mesaMsg');
     if (selectedBet < 1 || currentBalance < selectedBet) return;
-    if (selectedRoomType === 'join') {
-      const code = document.getElementById('joinRoomCode').value.trim().toUpperCase();
-      if (!code) {
-        document.getElementById('mesaMsg').textContent = 'Ingresa el código de la sala para unirte.';
-        return;
-      }
-      sessionStorage.setItem('domino_room_code', code);
-    } else if (selectedRoomType === 'private') {
-      if (!generatedCode) generateRoomCode();
-      sessionStorage.setItem('domino_room_code', generatedCode);
-    } else {
+
+    // Invitado o Sala Aleatoria rápida van directo a mesa.html
+    if (isGuestSession() || !sb || selectedRoomType === 'random') {
+      sessionStorage.setItem('domino_room_type', selectedRoomType);
+      sessionStorage.setItem('domino_bet', String(selectedBet));
+      sessionStorage.setItem('domino_mode', selectedMode);
+      sessionStorage.removeItem('domino_room_id');
       sessionStorage.removeItem('domino_room_code');
+      window.location.href = 'mesa.html';
+      return;
     }
 
-    sessionStorage.setItem('domino_room_type', selectedRoomType);
-    sessionStorage.setItem('domino_bet', String(selectedBet));
-    sessionStorage.setItem('domino_mode', selectedMode);
+    const profile = await ensureActiveProfile(true);
+    if (!profile) { msg.textContent = 'No se pudo verificar tu perfil.'; return; }
+
+    msg.textContent = 'Conectando con la sala...';
+
+    if (selectedRoomType === 'join') {
+      const code = document.getElementById('joinRoomCode').value.trim().toUpperCase();
+      if (!code) { msg.textContent = 'Ingresa el código de la sala para unirte.'; return; }
+      const { data, error } = await sb.rpc('join_room_by_code', { p_code: code });
+      if (error) { msg.textContent = error.message; return; }
+      await enterRoomWaiting({
+        id: data.room_id,
+        code: data.code,
+        bet_usdt: Number(data.bet_usdt),
+        mode: data.mode,
+        host_profile_id: null
+      });
+      return;
+    }
+
+    if (!generatedCode) generateRoomCode();
+    const { data, error } = await sb.rpc('create_room', {
+      p_code: generatedCode,
+      p_room_type: selectedRoomType,
+      p_bet_usdt: selectedBet,
+      p_mode: selectedMode
+    });
+    if (error) { msg.textContent = error.message; return; }
+
+    await enterRoomWaiting({
+      id: data.room_id,
+      code: data.code,
+      bet_usdt: Number(data.bet_usdt),
+      mode: data.mode,
+      host_profile_id: profile.id
+    });
+  }
+
+  async function enterRoomWaiting(roomInfo) {
+    const { data: fullRoom } = await sb
+      .from('rooms')
+      .select('*')
+      .eq('id', roomInfo.id)
+      .maybeSingle();
+
+    activeRoom = fullRoom || roomInfo;
+    document.getElementById('lobbySetupBox').classList.add('hidden');
+    document.getElementById('roomWaitingBox').classList.remove('hidden');
+    document.getElementById('roomMsg').textContent = '';
+
+    document.getElementById('waitRoomCode').textContent = activeRoom.code;
+    document.getElementById('waitRoomBet').textContent = `$${Number(activeRoom.bet_usdt).toFixed(2)}`;
+    document.getElementById('waitRoomMode').textContent = activeRoom.mode === 'single' ? '1 mano' : 'A 100 pts';
+
+    await refreshRoomSeats();
+    subscribeRoomRealtime(activeRoom.id);
+  }
+
+  function cleanupRoomChannel() {
+    if (roomChannel && sb) {
+      sb.removeChannel(roomChannel);
+      roomChannel = null;
+    }
+  }
+
+  function subscribeRoomRealtime(roomId) {
+    cleanupRoomChannel();
+    roomChannel = sb
+      .channel('room-' + roomId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'room_players', filter: `room_id=eq.${roomId}` }, async () => {
+        await refreshRoomSeats();
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, async (payload) => {
+        activeRoom = payload.new;
+        if (activeRoom.status === 'playing') {
+          redirectToPlayingRoom();
+        }
+      })
+      .subscribe();
+  }
+
+  async function refreshRoomSeats() {
+    if (!activeRoom || !sb) return;
+    const { data: players } = await sb
+      .from('room_players')
+      .select('*')
+      .eq('room_id', activeRoom.id);
+
+    const bySeat = {};
+    let mySeat = null;
+    (players || []).forEach(p => {
+      bySeat[p.seat_index] = p;
+      if (activeProfile && p.profile_id === activeProfile.id) mySeat = p.seat_index;
+    });
+
+    const count = (players || []).length;
+    document.getElementById('waitRoomCount').textContent = `${count} / 4`;
+
+    const seatLabels = [
+      { idx: 0, pair: 'Pareja A', title: 'Asiento 0' },
+      { idx: 1, pair: 'Pareja B', title: 'Asiento 1' },
+      { idx: 2, pair: 'Pareja A', title: 'Asiento 2' },
+      { idx: 3, pair: 'Pareja B', title: 'Asiento 3' }
+    ];
+
+    const grid = document.getElementById('seatsGrid');
+    grid.innerHTML = seatLabels.map(s => {
+      const occupant = bySeat[s.idx];
+      const isMine = occupant && activeProfile && occupant.profile_id === activeProfile.id;
+      const isTakenOther = occupant && !isMine;
+      const cls = isMine ? 'seat-card mine' : (isTakenOther ? 'seat-card taken-other' : 'seat-card');
+      const statusHtml = occupant
+        ? `<div class="seat-player">${isMine ? '⭐ ' : ''}${occupant.username}${isMine ? ' (Tú)' : ''}</div>`
+        : `<div class="seat-empty">Libre — Clic para sentarte</div>`;
+      return `<div class="${cls}" onclick="claimSeat(${s.idx})">
+        <div class="seat-pair">${s.pair}</div>
+        <div class="seat-num">${s.title}</div>
+        ${statusHtml}
+      </div>`;
+    }).join('');
+
+    const startBtn = document.getElementById('startRoomBtn');
+    const isHost = activeProfile && activeRoom.host_profile_id === activeProfile.id;
+    startBtn.classList.toggle('hidden', !isHost);
+    startBtn.disabled = count < 4;
+    startBtn.textContent = count < 4 ? `Esperando jugadores (${count}/4)` : 'Iniciar Partida (4/4) ▶';
+
+    if (mySeat !== null) {
+      sessionStorage.setItem('domino_seat_index', String(mySeat));
+    }
+  }
+
+  async function claimSeat(seatIndex) {
+    if (!activeRoom || !sb) return;
+    const msg = document.getElementById('roomMsg');
+    msg.textContent = 'Asignando asiento...';
+    const { error } = await sb.rpc('claim_seat', {
+      p_room_id: activeRoom.id,
+      p_seat_index: seatIndex
+    });
+    if (error) { msg.textContent = error.message; return; }
+    msg.textContent = `✅ Te sentaste en el Asiento ${seatIndex}.`;
+    await refreshRoomSeats();
+  }
+
+  async function leaveCurrentSeat() {
+    if (!activeRoom || !sb) return;
+    await sb.rpc('leave_seat', { p_room_id: activeRoom.id });
+    sessionStorage.removeItem('domino_seat_index');
+    await refreshRoomSeats();
+  }
+
+  async function startCurrentRoom() {
+    if (!activeRoom || !sb) return;
+    const msg = document.getElementById('roomMsg');
+    const { error } = await sb.rpc('start_room', { p_room_id: activeRoom.id });
+    if (error) { msg.textContent = error.message; return; }
+    redirectToPlayingRoom();
+  }
+
+  function redirectToPlayingRoom() {
+    sessionStorage.setItem('domino_room_id', activeRoom.id);
+    sessionStorage.setItem('domino_room_code', activeRoom.code);
+    sessionStorage.setItem('domino_room_type', activeRoom.room_type || selectedRoomType);
+    sessionStorage.setItem('domino_bet', String(activeRoom.bet_usdt));
+    sessionStorage.setItem('domino_mode', activeRoom.mode);
+    cleanupRoomChannel();
     window.location.href = 'mesa.html';
+  }
+
+  async function exitRoomWaiting() {
+    if (activeRoom && sb) {
+      await sb.rpc('leave_seat', { p_room_id: activeRoom.id });
+    }
+    cleanupRoomChannel();
+    activeRoom = null;
+    sessionStorage.removeItem('domino_room_id');
+    sessionStorage.removeItem('domino_seat_index');
+    document.getElementById('roomWaitingBox').classList.add('hidden');
+    document.getElementById('lobbySetupBox').classList.remove('hidden');
   }
 
   function updateMethodInfo() {
@@ -856,7 +1053,7 @@
       history.replaceState(null, '', window.location.pathname + window.location.search);
     }
     if (isGuestSession()) { openLobby(); return; }
-    const res = await getCurrentProfile();
+    const res = await getCurrentProfile(true);
     if (res && res.profile) {
       activeUser = res.user;
       activeProfile = res.profile;
