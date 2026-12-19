@@ -18,6 +18,8 @@
   button:disabled { background: #475569; color: #94a3b8; cursor: not-allowed; }
   button.sec { background: #334155; color: #f8fafc; }
   button.sec.active { background: #f59e0b; color: #0f172a; }
+  button.warn { background: #f59e0b; color: #0f172a; }
+  button.warn:hover { background: #fbbf24; }
   input, select { background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 9px 12px; font-size: 14px; width: 100%; }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
   .auth-box { max-width: 460px; margin: 0 auto; background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
@@ -35,7 +37,6 @@
   .hidden { display: none !important; }
   .msg { text-align: center; font-size: 13px; color: #fbbf24; margin-top: 8px; min-height: 18px; }
 
-  /* TARJETAS VISUALES DE SALAS */
   .section-label { font-size: 13px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0 8px 0; text-align: center; }
   .room-types-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
   .room-type-card {
@@ -52,7 +53,6 @@
   .rt-orange { background: linear-gradient(145deg, #d97706, #b45309); }
   .rt-purple { background: linear-gradient(145deg, #7c3aed, #5b21b6); }
 
-  /* TARJETAS VISUALES DE MESAS / MONTOS */
   .stake-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px; }
   .stake-card {
     background: linear-gradient(155deg, #1e293b 0%, #0f172a 100%);
@@ -69,7 +69,6 @@
   .stake-pot { font-size: 11.5px; color: #6ee7b7; font-weight: 600; }
   .code-box { background: #1e293b; border: 1px dashed #f59e0b; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
 
-  /* SALA DE ESPERA 4 ASIENTOS */
   .table-seats-grid { display: grid; grid-template-columns: repeat(2, minmax(190px, 1fr)); gap: 12px; margin: 12px 0; }
   .seat-card {
     background: #1e293b; border: 2px solid #475569; border-radius: 12px; padding: 14px;
@@ -243,7 +242,8 @@
         <div class="row" style="margin-top:12px;">
           <button class="sec" onclick="leaveCurrentSeat()">Levantarse</button>
           <button id="startRoomBtn" class="hidden" onclick="startCurrentRoom()" disabled>Iniciar Partida (4/4)</button>
-         <button class="sec" onclick="playSoloFallback()">Jugar con Mesa Local</button>
+          <button id="startBotsRoomBtn" class="warn hidden" onclick="startRoomWithBotsNow()">Iniciar con Bots (Práctica)</button>
+          <button class="sec" onclick="playSoloFallback()">Jugar con Mesa Local</button>
           <button class="sec" onclick="exitRoomWaiting()">Salir de la sala</button>
         </div>
         <div class="msg" id="roomMsg"></div>
@@ -613,11 +613,11 @@
     const msg = document.getElementById('mesaMsg');
     if (selectedBet < 1 || currentBalance < selectedBet) return;
 
-    // Solo Invitado (o falta de cliente) entra directo a mesa.html
     if (isGuestSession() || !sb) {
       sessionStorage.setItem('domino_room_type', selectedRoomType);
       sessionStorage.setItem('domino_bet', String(selectedBet));
       sessionStorage.setItem('domino_mode', selectedMode);
+      sessionStorage.setItem('domino_practice_bots', '1');
       sessionStorage.removeItem('domino_room_id');
       sessionStorage.removeItem('domino_room_code');
       window.location.href = 'mesa.html';
@@ -733,11 +733,13 @@
     const bySeat = {};
     let mySeat = null;
     (players || []).forEach(p => {
-      bySeat[p.seat_index] = p;
+      if (p.seat_index !== null && p.seat_index !== undefined) {
+        bySeat[p.seat_index] = p;
+      }
       if (activeProfile && p.profile_id === activeProfile.id) mySeat = p.seat_index;
     });
 
-    const count = (players || []).length;
+    const count = Object.keys(bySeat).length;
     document.getElementById('waitRoomCount').textContent = `${count} / 4`;
 
     const seatLabels = [
@@ -764,13 +766,20 @@
     }).join('');
 
     const startBtn = document.getElementById('startRoomBtn');
+    const botsBtn = document.getElementById('startBotsRoomBtn');
     const isHost = activeProfile && activeRoom.host_profile_id === activeProfile.id;
+
     startBtn.classList.toggle('hidden', !isHost);
     startBtn.disabled = count < 4;
     startBtn.textContent = count < 4 ? `Esperando jugadores (${count}/4)` : 'Iniciar Partida (4/4) ▶';
 
-    if (mySeat !== null) {
+    const canStartBots = Boolean(isHost && count >= 1 && count < 4);
+    botsBtn.classList.toggle('hidden', !canStartBots);
+
+    if (mySeat !== null && mySeat !== undefined) {
       sessionStorage.setItem('domino_seat_index', String(mySeat));
+    } else {
+      sessionStorage.removeItem('domino_seat_index');
     }
   }
 
@@ -789,8 +798,11 @@
 
   async function leaveCurrentSeat() {
     if (!activeRoom || !sb) return;
-    await sb.rpc('leave_seat', { p_room_id: activeRoom.id });
+    const msg = document.getElementById('roomMsg');
+    const { error } = await sb.rpc('leave_seat', { p_room_id: activeRoom.id });
+    if (error) { msg.textContent = error.message; return; }
     sessionStorage.removeItem('domino_seat_index');
+    msg.textContent = 'Te levantaste del asiento.';
     await refreshRoomSeats();
   }
 
@@ -799,13 +811,26 @@
     const msg = document.getElementById('roomMsg');
     const { error } = await sb.rpc('start_room', { p_room_id: activeRoom.id });
     if (error) { msg.textContent = error.message; return; }
+    activeRoom.status = 'playing';
+    redirectToPlayingRoom();
+  }
+
+  async function startRoomWithBotsNow() {
+    if (!activeRoom || !sb) return;
+    const msg = document.getElementById('roomMsg');
+    msg.textContent = 'Iniciando mesa de práctica con bots para todos...';
+    const { data, error } = await sb.rpc('start_room_with_bots', { p_room_id: activeRoom.id });
+    if (error) { msg.textContent = error.message; return; }
+    activeRoom = data || { ...activeRoom, status: 'playing', room_type: 'practice_bots' };
     redirectToPlayingRoom();
   }
 
   function redirectToPlayingRoom() {
+    const isPractice = activeRoom.room_type === 'practice_bots';
     sessionStorage.setItem('domino_room_id', activeRoom.id);
     sessionStorage.setItem('domino_room_code', activeRoom.code);
     sessionStorage.setItem('domino_room_type', activeRoom.room_type || selectedRoomType);
+    sessionStorage.setItem('domino_practice_bots', isPractice ? '1' : '0');
     sessionStorage.setItem('domino_bet', String(activeRoom.bet_usdt));
     sessionStorage.setItem('domino_mode', activeRoom.mode);
     cleanupRoomChannel();
@@ -820,15 +845,18 @@
     activeRoom = null;
     sessionStorage.removeItem('domino_room_id');
     sessionStorage.removeItem('domino_seat_index');
+    sessionStorage.removeItem('domino_practice_bots');
     document.getElementById('roomWaitingBox').classList.add('hidden');
     document.getElementById('lobbySetupBox').classList.remove('hidden');
   }
- async function playSoloFallback() {
+
+  async function playSoloFallback() {
     if (activeRoom && sb) {
       await sb.rpc('leave_seat', { p_room_id: activeRoom.id });
     }
     cleanupRoomChannel();
     sessionStorage.setItem('domino_room_type', 'random');
+    sessionStorage.setItem('domino_practice_bots', '1');
     sessionStorage.setItem('domino_bet', String(activeRoom?.bet_usdt || selectedBet));
     sessionStorage.setItem('domino_mode', activeRoom?.mode || selectedMode);
     sessionStorage.removeItem('domino_room_id');
