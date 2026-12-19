@@ -246,6 +246,7 @@
   let roomPlayers = {};
   let liveChannel = null;
   let isRealMatch = false;
+  let isPracticeBotsRoom = false;
   let balance = 0;
   let bet = Number(sessionStorage.getItem('domino_bet') || 10);
   let mode = sessionStorage.getItem('domino_mode') || 'single';
@@ -270,7 +271,8 @@
   }
   function getName(p) {
     if (isRealMatch) return roomPlayers[p]?.username || `Asiento ${p}`;
-    return p === 0 ? playerName : botNames[p];
+    if (isPracticeBotsRoom && roomPlayers[p]?.username) return roomPlayers[p].username;
+    return p === 0 ? playerName : (botNames[p] || `Bot ${p}`);
   }
 
   const PIP_GRIDS = {
@@ -308,6 +310,7 @@
 
   function backToLobby() {
     clearInterval(timer); active = false;
+    sessionStorage.removeItem('domino_practice_bots');
     if (liveChannel && sb) { sb.removeChannel(liveChannel); liveChannel = null; }
     window.location.href = 'index.html';
   }
@@ -490,7 +493,7 @@
   }
 
   async function loadRoomPlayers() {
-    if (!isRealMatch || !sb) return;
+    if (!activeRoomId || !sb) return;
     const { data } = await sb.from('room_players').select('seat_index, username').eq('room_id', activeRoomId);
     roomPlayers = {};
     (data || []).forEach(p => { roomPlayers[p.seat_index] = p; });
@@ -748,7 +751,8 @@
 
   (async function boot() {
     guestMode = isGuestSession();
-    isRealMatch = Boolean(activeRoomId) && !guestMode;
+    isPracticeBotsRoom = sessionStorage.getItem('domino_practice_bots') === '1';
+    isRealMatch = Boolean(activeRoomId) && !guestMode && !isPracticeBotsRoom;
 
     if (guestMode) {
       balance = getGuestBalance();
@@ -775,6 +779,7 @@
       await loadRoomPlayers();
       subscribeLiveMatch();
     } else {
+      if (activeRoomId) await loadRoomPlayers();
       potInfo.innerHTML = `<strong style="color:#fde68a;">Mesa de Práctica (Sin cobro ni premio real)</strong>`;
     }
 
