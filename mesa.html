@@ -278,7 +278,6 @@
   let balance = 0;
   let bet = Number(sessionStorage.getItem('domino_bet') || 10);
   let mode = sessionStorage.getItem('domino_mode') || 'single';
-  let currentMatchId = null;
   let handsLog = [];
   let matchSettled = false;
 
@@ -429,7 +428,7 @@
     clearAllPassStamps();
 
     if (isRealMatch) {
-      if (isFirst) { handsLog = []; matchSettled = false; currentMatchId = null; }
+      if (isFirst) { handsLog = []; matchSettled = false; }
       const { data: existing, error: selErr } = await sb.from('room_matches').select('*').eq('room_id', activeRoomId).maybeSingle();
       if (selErr) {
         setSyncPill('Sync: RLS/Err', '#f87171');
@@ -455,7 +454,7 @@
     chain = []; leftEnd = null; rightEnd = null; passCount = 0; active = true;
 
     if (isFirst) {
-      handsLog = []; matchSettled = false; currentMatchId = null; turn = 0;
+      handsLog = []; matchSettled = false; turn = 0;
       for (let p = 0; p < 4; p++) if (hands[p].some(t => t[0] === 6 && t[1] === 6)) turn = p;
     } else {
       turn = lastWinnerTeam === 'us' ? 0 : 1;
@@ -851,8 +850,8 @@
   (async function boot() {
     tryLockLandscape();
     guestMode = isGuestSession();
-    isPracticeBotsRoom = sessionStorage.getItem('domino_practice_bots') === '1';
-    isRealMatch = Boolean(activeRoomId) && !guestMode && !isPracticeBotsRoom;
+    isPracticeBotsRoom = !activeRoomId && sessionStorage.getItem('domino_practice_bots') === '1';
+    isRealMatch = Boolean(activeRoomId) && !guestMode;
 
     if (guestMode) {
       balance = getGuestBalance();
