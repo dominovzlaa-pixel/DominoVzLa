@@ -612,8 +612,8 @@
     const msg = document.getElementById('mesaMsg');
     if (selectedBet < 1 || currentBalance < selectedBet) return;
 
-    // Invitado o Sala Aleatoria rápida van directo a mesa.html
-    if (isGuestSession() || !sb || selectedRoomType === 'random') {
+    // Solo Invitado (o falta de cliente) entra directo a mesa.html
+    if (isGuestSession() || !sb) {
       sessionStorage.setItem('domino_room_type', selectedRoomType);
       sessionStorage.setItem('domino_bet', String(selectedBet));
       sessionStorage.setItem('domino_mode', selectedMode);
@@ -627,6 +627,23 @@
     if (!profile) { msg.textContent = 'No se pudo verificar tu perfil.'; return; }
 
     msg.textContent = 'Conectando con la sala...';
+
+    if (selectedRoomType === 'random') {
+      const { data, error } = await sb.rpc('join_or_create_random_room', {
+        p_bet_usdt: selectedBet,
+        p_mode: selectedMode
+      });
+      if (error) { msg.textContent = error.message; return; }
+      await enterRoomWaiting({
+        id: data.room_id,
+        code: data.code,
+        room_type: 'random',
+        bet_usdt: Number(data.bet_usdt),
+        mode: data.mode,
+        host_profile_id: data.host_profile_id
+      });
+      return;
+    }
 
     if (selectedRoomType === 'join') {
       const code = document.getElementById('joinRoomCode').value.trim().toUpperCase();
@@ -655,6 +672,7 @@
     await enterRoomWaiting({
       id: data.room_id,
       code: data.code,
+      room_type: selectedRoomType,
       bet_usdt: Number(data.bet_usdt),
       mode: data.mode,
       host_profile_id: profile.id
