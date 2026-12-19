@@ -243,6 +243,7 @@
         <div class="row" style="margin-top:12px;">
           <button class="sec" onclick="leaveCurrentSeat()">Levantarse</button>
           <button id="startRoomBtn" class="hidden" onclick="startCurrentRoom()" disabled>Iniciar Partida (4/4)</button>
+         <button class="sec" onclick="playSoloFallback()">Jugar con Mesa Local</button>
           <button class="sec" onclick="exitRoomWaiting()">Salir de la sala</button>
         </div>
         <div class="msg" id="roomMsg"></div>
@@ -821,6 +822,19 @@
     sessionStorage.removeItem('domino_seat_index');
     document.getElementById('roomWaitingBox').classList.add('hidden');
     document.getElementById('lobbySetupBox').classList.remove('hidden');
+  }
+ async function playSoloFallback() {
+    if (activeRoom && sb) {
+      await sb.rpc('leave_seat', { p_room_id: activeRoom.id });
+    }
+    cleanupRoomChannel();
+    sessionStorage.setItem('domino_room_type', 'random');
+    sessionStorage.setItem('domino_bet', String(activeRoom?.bet_usdt || selectedBet));
+    sessionStorage.setItem('domino_mode', activeRoom?.mode || selectedMode);
+    sessionStorage.removeItem('domino_room_id');
+    sessionStorage.removeItem('domino_room_code');
+    sessionStorage.removeItem('domino_seat_index');
+    window.location.href = 'mesa.html';
   }
 
   function updateMethodInfo() {
