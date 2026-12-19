@@ -19,6 +19,7 @@
   button.next-btn { background: #f59e0b; color: #0f172a; font-size: 15px; padding: 11px 22px; }
   button.next-btn:hover { background: #fbbf24; }
   .stats { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; background: #0f172a; padding: 10px 14px; border-radius: 10px; font-size: 14px; margin-bottom: 10px; }
+  .sync-pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #1e293b; border: 1px solid #475569; color: #cbd5e1; margin-left: 8px; }
 
   .mesa {
     position: relative;
@@ -70,7 +71,7 @@
   .pass-stamp { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-12deg); background: rgba(220, 38, 38, 0.95); color: #ffffff; border: 2.5px solid #fecaca; padding: 4px 12px; border-radius: 6px; font-weight: 900; font-size: 15px; letter-spacing: 2px; box-shadow: 0 4px 14px rgba(0,0,0,0.65); z-index: 30; pointer-events: none; animation: stampPop 0.25s ease-out; }
   @keyframes stampPop { 0% { transform: translate(-50%, -50%) rotate(-12deg) scale(1.5); opacity: 0; } 100% { transform: translate(-50%, -50%) rotate(-12deg) scale(1); opacity: 1; } }
 
-  .culebrilla-wrap { grid-area: center; position: relative; width: 100%; height: 320px; overflow: hidden; }
+  .culebrilla-wrap { grid-area: center; position: relative; width: 100%; height: 320px; overflow: hidden; border-radius: 12px; background: rgba(0, 0, 0, 0.14); }
   .culebrilla-wrap .domino-tile { position: absolute; }
 
   .domino-tile { position: relative; background: linear-gradient(165deg, #fffefb 0%, #faf4e6 58%, #efe4cc 100%); color: #1c1917; border: 1.8px solid #292524; border-bottom-width: 3px; border-radius: 5px; box-shadow: 0 3px 6px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.9); user-select: none; display: flex; }
@@ -134,10 +135,11 @@
     h1 { font-size: 20px; margin-bottom: 8px; }
     .mesa {
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      grid-template-rows: auto auto auto;
+      grid-template-rows: auto auto auto auto;
       grid-template-areas:
         "score top players"
-        "left center right"
+        "left . right"
+        "center center center"
         "hand hand hand";
       min-height: 0;
       border-width: 6px;
@@ -147,15 +149,15 @@
     .corner-score, .players-bar { font-size: 10px; padding: 5px 6px; }
     .corner-history { display: none; }
     .seat { min-width: 0; width: 100%; padding: 5px; gap: 2px; }
-    .seat-img { width: 28px; height: 28px; }
-    .seat-name { font-size: 10.5px; max-width: 100%; }
-    .seat-tiles { font-size: 9.5px; }
-    .tile-back { width: 10px; height: 18px; }
-    .culebrilla-wrap { height: 210px; }
-    .hand { gap: 6px; padding: 8px 6px; min-height: 70px; }
-    .hand .domino-tile { width: 34px; height: 62px; }
-    .hand .domino-tile .pip { width: 5px; height: 5px; }
-    .big-msg { font-size: 13.5px; min-height: 34px; padding: 6px 8px; }
+    .seat-img { width: 26px; height: 26px; }
+    .seat-name { font-size: 10px; max-width: 100%; }
+    .seat-tiles { font-size: 9px; }
+    .tile-back { width: 9px; height: 16px; }
+    .culebrilla-wrap { height: 240px; width: 100%; }
+    .hand { gap: 5px; padding: 8px 6px; min-height: 68px; }
+    .hand .domino-tile { width: 32px; height: 58px; }
+    .hand .domino-tile .pip { width: 4.5px; height: 4.5px; }
+    .big-msg { font-size: 13px; min-height: 34px; padding: 6px 8px; }
   }
 </style>
 </head>
@@ -167,7 +169,7 @@
     <div class="stats">
       <div>Saldo: <strong id="gBal">$0.00</strong></div>
       <div id="gPotInfo">Mesa: <strong id="gBet">$10</strong> | Pozo: <strong id="gPot">$40</strong> | Casa (10%): <strong id="gRake">$4</strong></div>
-      <div>Meta: <strong id="gGoal">1 mano</strong></div>
+      <div>Meta: <strong id="gGoal">1 mano</strong> <span id="syncPill" class="sync-pill hidden">Sync: --</span></div>
     </div>
     <div class="row" style="justify-content:space-between; margin-bottom:2px;">
       <span id="turnLabel" style="font-size:16px;font-weight:800;">Turno: ...</span>
@@ -287,6 +289,14 @@
   let pendingTileIdx = null;
   let passTimers = {};
   const botNames = { 1: 'Rival 1', 2: 'Tu Pareja', 3: 'Rival 2' };
+
+  function setSyncPill(text, color = '#cbd5e1') {
+    const el = document.getElementById('syncPill');
+    if (!el) return;
+    el.classList.toggle('hidden', !isRealMatch);
+    el.textContent = text;
+    el.style.color = color;
+  }
 
   async function tryLockLandscape() {
     try {
@@ -420,12 +430,21 @@
 
     if (isRealMatch) {
       if (isFirst) { handsLog = []; matchSettled = false; currentMatchId = null; }
-      const { data: existing } = await sb.from('room_matches').select('*').eq('room_id', activeRoomId).maybeSingle();
+      const { data: existing, error: selErr } = await sb.from('room_matches').select('*').eq('room_id', activeRoomId).maybeSingle();
+      if (selErr) {
+        setSyncPill('Sync: RLS/Err', '#f87171');
+        setStatusMessage('Error leyendo partida en vivo: ' + selErr.message, 'pass');
+        return;
+      }
       if (existing) {
         applyLiveMatchState(existing);
       } else {
         const { data, error } = await sb.rpc('init_room_match', { p_room_id: activeRoomId });
-        if (error) { setStatusMessage('Error iniciando partida: ' + error.message, 'pass'); return; }
+        if (error) {
+          setSyncPill('Sync: Sin RPC', '#fbbf24');
+          setStatusMessage('Error iniciando partida: ' + error.message, 'pass');
+          return;
+        }
         applyLiveMatchState(data);
       }
       return;
@@ -546,21 +565,32 @@
 
   async function syncLiveMatchNow() {
     if (!isRealMatch || !sb || !activeRoomId) return;
-    const { data } = await sb.from('room_matches').select('*').eq('room_id', activeRoomId).maybeSingle();
-    if (data) applyLiveMatchState(data);
+    const { data, error } = await sb.from('room_matches').select('*').eq('room_id', activeRoomId).maybeSingle();
+    if (error) {
+      setSyncPill('Sync: Err', '#f87171');
+      return;
+    }
+    if (data) {
+      setSyncPill('Sync: OK', '#34d399');
+      applyLiveMatchState(data);
+    }
   }
 
   function subscribeLiveMatch() {
     if (!isRealMatch || !sb) return;
+    setSyncPill('Sync: Conectando', '#fbbf24');
     if (liveChannel) sb.removeChannel(liveChannel);
     liveChannel = sb
       .channel('live-match-' + activeRoomId)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'room_matches', filter: `room_id=eq.${activeRoomId}` }, payload => {
+        setSyncPill('Sync: RT', '#34d399');
         applyLiveMatchState(payload.new);
       })
-      .subscribe();
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') setSyncPill('Sync: RT', '#34d399');
+      });
     if (pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(syncLiveMatchNow, 2500);
+    pollTimer = setInterval(syncLiveMatchNow, 1800);
   }
 
   function revealAllHandsOnTable(pPts, highlightPlayer) {
@@ -714,10 +744,14 @@
   function renderCulebrilla() {
     const wrap = document.getElementById('culebrillaBoard'); wrap.innerHTML = '';
     if (chain.length === 0) return;
-    const W = wrap.clientWidth || 720, H = wrap.clientHeight || 320;
+    const isMobile = window.innerWidth <= 780;
+    const W = Math.max(320, wrap.clientWidth || 720);
+    const H = isMobile ? 240 : (wrap.clientHeight || 320);
+    const scale = isMobile ? Math.min(1, W / 540) : 1;
     const hW = 48, hH = 24, vW = 24, vH = 48;
-    const rowY = [34, Math.floor(H / 2), H - 34];
-    const leftEdgeLimit = 22, rightEdgeLimit = W - 22;
+    const logicalW = W / scale, logicalH = H / scale;
+    const rowY = [34, Math.floor(logicalH / 2), logicalH - 34];
+    const leftEdgeLimit = 22, rightEdgeLimit = logicalW - 22;
     const originIdx = Math.max(0, chain.findIndex(t => t.origin));
     const placed = new Array(chain.length);
 
@@ -725,7 +759,7 @@
     const alignY = (r, h) => Math.floor(rowY[r] - h / 2);
 
     const t0 = chain[originIdx], d0 = dimsH(t0);
-    placed[originIdx] = { x: Math.floor(W / 2 - d0.w / 2), y: alignY(1, d0.h), w: d0.w, h: d0.h, isV: d0.isV, v1: t0.a, v2: t0.b };
+    placed[originIdx] = { x: Math.floor(logicalW / 2 - d0.w / 2), y: alignY(1, d0.h), w: d0.w, h: d0.h, isV: d0.isV, v1: t0.a, v2: t0.b };
 
     let rPrev = placed[originIdx], rStage = 'row1';
     const row2Bottom = alignY(2, hH) + hH;
@@ -782,7 +816,11 @@
       const endClass = idx === 0 ? 'end-l' : (idx === chain.length - 1 ? 'end-r' : '');
       const origClass = chain[idx].origin ? 'origin-tile' : '';
       const el = createTileElement(pos.v1, pos.v2, `${pos.isV ? 'board-v' : 'board-h'} ${origClass} ${endClass}`);
-      el.style.left = `${pos.x}px`; el.style.top = `${pos.y}px`; wrap.appendChild(el);
+      el.style.left = `${pos.x * scale}px`;
+      el.style.top = `${pos.y * scale}px`;
+      el.style.transform = scale < 1 ? `scale(${scale})` : '';
+      el.style.transformOrigin = 'top left';
+      wrap.appendChild(el);
     });
   }
 
