@@ -129,9 +129,33 @@
   .choice-card { background: #1e293b; padding: 20px; border-radius: 12px; text-align: center; border: 1px solid #475569; max-width: 380px; }
 
   @media (max-width: 780px) {
-    .mesa { grid-template-columns: 1fr; grid-template-rows: auto; grid-template-areas: "score" "top" "left" "center" "right" "hand"; min-height: auto; }
-    .seat.top, .seat.left, .seat.right { width: 100%; justify-content: center; }
-    .culebrilla-wrap { height: 290px; }
+    .container { padding: 8px; }
+    .card { padding: 10px; }
+    h1 { font-size: 20px; margin-bottom: 8px; }
+    .mesa {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: auto auto auto;
+      grid-template-areas:
+        "score top players"
+        "left center right"
+        "hand hand hand";
+      min-height: 0;
+      border-width: 6px;
+      padding: 8px;
+      gap: 6px;
+    }
+    .corner-score, .players-bar { font-size: 10px; padding: 5px 6px; }
+    .corner-history { display: none; }
+    .seat { min-width: 0; width: 100%; padding: 5px; gap: 2px; }
+    .seat-img { width: 28px; height: 28px; }
+    .seat-name { font-size: 10.5px; max-width: 100%; }
+    .seat-tiles { font-size: 9.5px; }
+    .tile-back { width: 10px; height: 18px; }
+    .culebrilla-wrap { height: 210px; }
+    .hand { gap: 6px; padding: 8px 6px; min-height: 70px; }
+    .hand .domino-tile { width: 34px; height: 62px; }
+    .hand .domino-tile .pip { width: 5px; height: 5px; }
+    .big-msg { font-size: 13.5px; min-height: 34px; padding: 6px 8px; }
   }
 </style>
 </head>
@@ -207,6 +231,7 @@
 
     <div class="row" style="margin-top:12px;">
       <button class="sec" onclick="backToLobby()">Volver al Inicio / Lobby</button>
+      <button class="sec" onclick="requestLandscapeMode()">Pantalla completa / Horizontal</button>
       <button id="passLiveBtn" class="sec hidden" onclick="manualPassLive()">Pasar turno</button>
       <button id="nextHandBtn" class="next-btn hidden" onclick="startNextHand()">Siguiente Mano ▶</button>
     </div>
@@ -245,6 +270,7 @@
   let mySeat = Number(sessionStorage.getItem('domino_seat_index') || 0);
   let roomPlayers = {};
   let liveChannel = null;
+  let pollTimer = null;
   let isRealMatch = false;
   let isPracticeBotsRoom = false;
   let balance = 0;
@@ -261,6 +287,24 @@
   let pendingTileIdx = null;
   let passTimers = {};
   const botNames = { 1: 'Rival 1', 2: 'Tu Pareja', 3: 'Rival 2' };
+
+  async function tryLockLandscape() {
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock('landscape');
+      }
+    } catch (_) {}
+  }
+
+  async function requestLandscapeMode() {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch (_) {}
+    await tryLockLandscape();
+    renderCulebrilla();
+  }
 
   function toVisualSlot(realSeat) {
     if (!isRealMatch) return realSeat;
@@ -310,6 +354,7 @@
 
   function backToLobby() {
     clearInterval(timer); active = false;
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     sessionStorage.removeItem('domino_practice_bots');
     if (liveChannel && sb) { sb.removeChannel(liveChannel); liveChannel = null; }
     window.location.href = 'index.html';
@@ -499,6 +544,12 @@
     (data || []).forEach(p => { roomPlayers[p.seat_index] = p; });
   }
 
+  async function syncLiveMatchNow() {
+    if (!isRealMatch || !sb || !activeRoomId) return;
+    const { data } = await sb.from('room_matches').select('*').eq('room_id', activeRoomId).maybeSingle();
+    if (data) applyLiveMatchState(data);
+  }
+
   function subscribeLiveMatch() {
     if (!isRealMatch || !sb) return;
     if (liveChannel) sb.removeChannel(liveChannel);
@@ -508,6 +559,8 @@
         applyLiveMatchState(payload.new);
       })
       .subscribe();
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(syncLiveMatchNow, 2500);
   }
 
   function revealAllHandsOnTable(pPts, highlightPlayer) {
@@ -748,8 +801,17 @@
   }
 
   window.addEventListener('resize', () => { renderCulebrilla(); });
+  window.addEventListener('orientationchange', () => { setTimeout(renderCulebrilla, 200); });
+  document.addEventListener('pointerdown', () => { tryLockLandscape(); }, { once: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && isRealMatch) syncLiveMatchNow();
+  });
+  window.addEventListener('pageshow', () => {
+    if (isRealMatch) syncLiveMatchNow();
+  });
 
   (async function boot() {
+    tryLockLandscape();
     guestMode = isGuestSession();
     isPracticeBotsRoom = sessionStorage.getItem('domino_practice_bots') === '1';
     isRealMatch = Boolean(activeRoomId) && !guestMode && !isPracticeBotsRoom;
