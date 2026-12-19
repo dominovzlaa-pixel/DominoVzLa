@@ -207,6 +207,7 @@
 
     <div class="row" style="margin-top:12px;">
       <button class="sec" onclick="backToLobby()">Volver al Inicio / Lobby</button>
+      <button id="passLiveBtn" class="sec hidden" onclick="manualPassLive()">Pasar turno</button>
       <button id="nextHandBtn" class="next-btn hidden" onclick="startNextHand()">Siguiente Mano ▶</button>
     </div>
   </div>
@@ -241,7 +242,10 @@
   let activeProfile = null;
   let guestMode = true;
   let activeRoomId = sessionStorage.getItem('domino_room_id') || null;
-  let isRealMatch = false; // Solo true si es sala real con jugadores reales (no bots ni invitado)
+  let mySeat = Number(sessionStorage.getItem('domino_seat_index') || 0);
+  let roomPlayers = {};
+  let liveChannel = null;
+  let isRealMatch = false;
   let balance = 0;
   let bet = Number(sessionStorage.getItem('domino_bet') || 10);
   let mode = sessionStorage.getItem('domino_mode') || 'single';
@@ -256,7 +260,18 @@
   let pendingTileIdx = null;
   let passTimers = {};
   const botNames = { 1: 'Rival 1', 2: 'Tu Pareja', 3: 'Rival 2' };
-  function getName(p) { return p === 0 ? playerName : botNames[p]; }
+
+  function toVisualSlot(realSeat) {
+    if (!isRealMatch) return realSeat;
+    return (realSeat - mySeat + 4) % 4;
+  }
+  function isMyTeamSeat(realSeat) {
+    return (realSeat % 2) === (mySeat % 2);
+  }
+  function getName(p) {
+    if (isRealMatch) return roomPlayers[p]?.username || `Asiento ${p}`;
+    return p === 0 ? playerName : botNames[p];
+  }
 
   const PIP_GRIDS = {
     0: [0,0,0, 0,0,0, 0,0,0], 1: [0,0,0, 0,1,0, 0,0,0], 2: [1,0,0, 0,0,0, 0,0,1],
@@ -280,56 +295,44 @@
   function updateBalUI() { document.getElementById('gBal').textContent = `$${balance.toFixed(2)}`; }
 
   async function finishAndSettleMatch({ betUsdt, mode: matchMode, wonMatch, scoreUs: sUs, scoreThem: sThem, hands: recordedHands = [] }) {
-    // Blindaje: mesas con bots o invitado son SOLO de práctica (sin cobro ni premio real)
     if (!isRealMatch) {
-      return {
-        ok: true,
-        practice: true,
-        new_balance_usdt: balance,
-        payout_usdt: 0
-      };
+      return { ok: true, practice: true, new_balance_usdt: balance, payout_usdt: 0 };
     }
-
     const { data, error } = await sb.rpc('settle_match', {
-      p_bet_usdt: betUsdt,
-      p_mode: matchMode,
-      p_won_match: wonMatch,
-      p_score_us: sUs,
-      p_score_them: sThem,
-      p_hands: recordedHands
+      p_bet_usdt: betUsdt, p_mode: matchMode, p_won_match: wonMatch,
+      p_score_us: sUs, p_score_them: sThem, p_hands: recordedHands
     });
-
-    if (error) {
-      console.error('Error liquidando partida:', error);
-      return { ok: false, error: error.message };
-    }
-
+    if (error) return { ok: false, error: error.message };
     return { ok: true, practice: false, ...(data || {}) };
   }
 
   function backToLobby() {
     clearInterval(timer); active = false;
+    if (liveChannel && sb) { sb.removeChannel(liveChannel); liveChannel = null; }
     window.location.href = 'index.html';
   }
 
   function renderFaceDownHands() {
-    [1, 2, 3].forEach(p => {
-      const box = document.getElementById(`rev-${p}`);
+    [1, 2, 3].forEach(slot => {
+      const box = document.getElementById(`rev-${slot}`);
       box.innerHTML = '';
-      for (let k = 0; k < hands[p].length; k++) {
+      const realSeat = isRealMatch ? (mySeat + slot) % 4 : slot;
+      const count = (hands[realSeat] || []).length;
+      for (let k = 0; k < count; k++) {
         const back = document.createElement('div'); back.className = 'tile-back'; box.appendChild(back);
       }
     });
   }
 
-  function showPassStamp(p) {
-    const target = p === 0 ? document.getElementById('myHand') : document.getElementById(`seat-${p}`);
+  function showPassStamp(realSeat) {
+    const slot = toVisualSlot(realSeat);
+    const target = slot === 0 ? document.getElementById('myHand') : document.getElementById(`seat-${slot}`);
     if (!target) return;
     const old = target.querySelector('.pass-stamp'); if (old) old.remove();
-    if (passTimers[p]) clearTimeout(passTimers[p]);
+    if (passTimers[slot]) clearTimeout(passTimers[slot]);
     const stamp = document.createElement('div'); stamp.className = 'pass-stamp'; stamp.textContent = 'PASO';
     target.appendChild(stamp);
-    passTimers[p] = setTimeout(() => { if (stamp.parentNode) stamp.remove(); }, 1600);
+    passTimers[slot] = setTimeout(() => { if (stamp.parentNode) stamp.remove(); }, 1600);
   }
 
   function clearAllPassStamps() {
@@ -350,23 +353,42 @@
     return d;
   }
 
-  function startNextHand() { handCount++; startHand(false); }
+  async function startNextHand() {
+    handCount++;
+    if (isRealMatch) {
+      const { data, error } = await sb.rpc('init_room_match', { p_room_id: activeRoomId });
+      if (error) { setStatusMessage('Error al repartir: ' + error.message, 'pass'); return; }
+      applyLiveMatchState(data);
+      return;
+    }
+    startHand(false);
+  }
 
-  function startHand(isFirst) {
+  async function startHand(isFirst) {
     document.getElementById('nextHandBtn').classList.add('hidden');
     [1, 2, 3].forEach(i => document.getElementById(`rev-${i}`).innerHTML = '');
     document.getElementById('handSummary').classList.add('hidden');
     clearAllPassStamps();
+
+    if (isRealMatch) {
+      if (isFirst) { handsLog = []; matchSettled = false; currentMatchId = null; }
+      const { data: existing } = await sb.from('room_matches').select('*').eq('room_id', activeRoomId).maybeSingle();
+      if (existing) {
+        applyLiveMatchState(existing);
+      } else {
+        const { data, error } = await sb.rpc('init_room_match', { p_room_id: activeRoomId });
+        if (error) { setStatusMessage('Error iniciando partida: ' + error.message, 'pass'); return; }
+        applyLiveMatchState(data);
+      }
+      return;
+    }
 
     const deck = createDeck();
     hands = [deck.slice(0,7), deck.slice(7,14), deck.slice(14,21), deck.slice(21,28)];
     chain = []; leftEnd = null; rightEnd = null; passCount = 0; active = true;
 
     if (isFirst) {
-      handsLog = [];
-      matchSettled = false;
-      currentMatchId = null;
-      turn = 0;
+      handsLog = []; matchSettled = false; currentMatchId = null; turn = 0;
       for (let p = 0; p < 4; p++) if (hands[p].some(t => t[0] === 6 && t[1] === 6)) turn = p;
     } else {
       turn = lastWinnerTeam === 'us' ? 0 : 1;
@@ -386,9 +408,20 @@
     return tile[0] === leftEnd || tile[1] === leftEnd || tile[0] === rightEnd || tile[1] === rightEnd;
   }
 
-  function hasAnyPlay(p) { return hands[p].some(t => canPlay(t)); }
+  function hasAnyPlay(p) { return (hands[p] || []).some(t => canPlay(t)); }
 
-  function playTile(p, idx, side) {
+  async function playTile(p, idx, side) {
+    if (isRealMatch) {
+      const tile = (hands[mySeat] || [])[idx];
+      if (!tile) return;
+      const { data, error } = await sb.rpc('play_room_tile', {
+        p_room_id: activeRoomId, p_tile_a: tile[0], p_tile_b: tile[1], p_side: side
+      });
+      if (error) { setStatusMessage('⚠️ ' + error.message, 'pass'); return; }
+      applyLiveMatchState(data);
+      return;
+    }
+
     const tile = hands[p].splice(idx, 1)[0];
     if (chain.length === 0) {
       chain.push({ a: tile[0], b: tile[1], dbl: tile[0] === tile[1], origin: true });
@@ -409,10 +442,76 @@
     nextTurn();
   }
 
+  async function manualPassLive() {
+    if (!isRealMatch || turn !== mySeat) return;
+    const { data, error } = await sb.rpc('pass_room_turn', { p_room_id: activeRoomId });
+    if (error) { setStatusMessage('⚠️ ' + error.message, 'pass'); return; }
+    applyLiveMatchState(data);
+  }
+
+  function applyLiveMatchState(m) {
+    if (!m) return;
+    handCount = m.hand_number;
+    const teamAIsUs = isMyTeamSeat(0);
+    scoreUs = teamAIsUs ? m.score_us : m.score_them;
+    scoreThem = teamAIsUs ? m.score_them : m.score_us;
+    turn = m.turn_seat;
+    passCount = m.pass_count;
+    leftEnd = m.left_end;
+    rightEnd = m.right_end;
+    chain = Array.isArray(m.chain) ? m.chain : [];
+    hands = Array.isArray(m.hands) ? m.hands : [[],[],[],[]];
+    active = m.status === 'playing';
+
+    document.getElementById('handNum').textContent = handCount;
+    document.getElementById('cUs').textContent = scoreUs;
+    document.getElementById('cThem').textContent = scoreThem;
+    document.getElementById('turnLabel').textContent = `Turno actual: ${getName(turn)}`;
+    document.getElementById('turnLabel').style.color = turn === mySeat ? '#6ee7b7' : '#fbbf24';
+    setStatusMessage(m.last_summary || `Turno de ${getName(turn)}`, turn === mySeat ? 'turn' : 'normal');
+
+    const myHandTiles = hands[mySeat] || [];
+    const canMoveNow = active && turn === mySeat && myHandTiles.some(t => canPlay(t));
+    document.getElementById('passLiveBtn').classList.toggle('hidden', !(active && turn === mySeat && !canMoveNow));
+    document.getElementById('nextHandBtn').classList.toggle('hidden', m.status !== 'hand_over');
+
+    render();
+
+    if (m.status === 'finished' && !matchSettled) {
+      matchSettled = true;
+      const wonMatch = (m.winner_team === 'us' && teamAIsUs) || (m.winner_team === 'them' && !teamAIsUs);
+      finishAndSettleMatch({ betUsdt: bet, mode, wonMatch, scoreUs, scoreThem, hands: [] }).then(settled => {
+        if (settled.ok) {
+          balance = Number(settled.new_balance_usdt ?? balance);
+          updateBalUI();
+        }
+      });
+    }
+  }
+
+  async function loadRoomPlayers() {
+    if (!isRealMatch || !sb) return;
+    const { data } = await sb.from('room_players').select('seat_index, username').eq('room_id', activeRoomId);
+    roomPlayers = {};
+    (data || []).forEach(p => { roomPlayers[p.seat_index] = p; });
+  }
+
+  function subscribeLiveMatch() {
+    if (!isRealMatch || !sb) return;
+    if (liveChannel) sb.removeChannel(liveChannel);
+    liveChannel = sb
+      .channel('live-match-' + activeRoomId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'room_matches', filter: `room_id=eq.${activeRoomId}` }, payload => {
+        applyLiveMatchState(payload.new);
+      })
+      .subscribe();
+  }
+
   function revealAllHandsOnTable(pPts, highlightPlayer) {
-    [1, 2, 3].forEach(p => {
-      const box = document.getElementById(`rev-${p}`); box.innerHTML = '';
-      hands[p].forEach(t => box.appendChild(createTileElement(t[0], t[1], 'mini-v')));
+    [1, 2, 3].forEach(slot => {
+      const box = document.getElementById(`rev-${slot}`); box.innerHTML = '';
+      const realSeat = isRealMatch ? (mySeat + slot) % 4 : slot;
+      (hands[realSeat] || []).forEach(t => box.appendChild(createTileElement(t[0], t[1], 'mini-v')));
     });
     const panel = document.getElementById('handSummary');
     const grid = document.getElementById('summaryGrid');
@@ -422,11 +521,11 @@
     [0, 1, 2, 3].forEach(p => {
       const card = document.createElement('div');
       card.className = 'summary-card' + (p === highlightPlayer ? ' winner-card' : '');
-      const teamLabel = (p === 0 || p === 2) ? 'Nosotros' : 'Ellos';
+      const teamLabel = isMyTeamSeat(p) ? 'Nosotros' : 'Ellos';
       card.innerHTML = `<div class="summary-card-head"><span>${p === highlightPlayer ? '⭐ ' : ''}${getName(p)} (${teamLabel})</span><span>${pPts[p]} pts</span></div><div class="summary-tiles" id="sum-tiles-${p}"></div>`;
       grid.appendChild(card);
       const tWrap = card.querySelector(`#sum-tiles-${p}`);
-      if (hands[p].length === 0) tWrap.innerHTML = '<span style="color:#6ee7b7;font-size:12px;font-weight:700;">Sin fichas (Dominó)</span>';
+      if ((hands[p] || []).length === 0) tWrap.innerHTML = '<span style="color:#6ee7b7;font-size:12px;font-weight:700;">Sin fichas (Dominó)</span>';
       else hands[p].forEach(t => tWrap.appendChild(createTileElement(t[0], t[1], 'mini-v')));
     });
     panel.classList.remove('hidden');
@@ -434,77 +533,45 @@
 
   async function endHand(winnerIdx, reason) {
     clearInterval(timer); active = false;
-    const sumHand = h => h.reduce((s, t) => s + t[0] + t[1], 0);
+    const sumHand = h => (h || []).reduce((s, t) => s + t[0] + t[1], 0);
     const pPts = [0, 1, 2, 3].map(i => sumHand(hands[i]));
     const totalAllPts = pPts[0] + pPts[1] + pPts[2] + pPts[3];
 
     let usWonHand = false, keyPlayer = winnerIdx, baseText = '';
     if (reason === 'domino') {
-      usWonHand = (winnerIdx === 0 || winnerIdx === 2);
+      usWonHand = isMyTeamSeat(winnerIdx);
       if (usWonHand) scoreUs += totalAllPts; else scoreThem += totalAllPts;
       baseText = `¡Dominó de ${getName(winnerIdx)}! +${totalAllPts} pts para ${usWonHand ? 'Nosotros' : 'Ellos'}.`;
     } else {
       let minPlayer = 0;
       for (let i = 1; i < 4; i++) if (pPts[i] < pPts[minPlayer]) minPlayer = i;
-      keyPlayer = minPlayer; usWonHand = (minPlayer === 0 || minPlayer === 2);
+      keyPlayer = minPlayer; usWonHand = isMyTeamSeat(minPlayer);
       if (usWonHand) scoreUs += totalAllPts; else scoreThem += totalAllPts;
       baseText = `¡Cierre! Menos puntos: ${getName(minPlayer)} (${pPts[minPlayer]} pts). +${totalAllPts} pts para ${usWonHand ? 'Nosotros' : 'Ellos'}.`;
     }
 
-    handsLog.push({
-      hand_number: handCount,
-      winner_team: usWonHand ? 'us' : 'them',
-      points_awarded: totalAllPts,
-      end_reason: reason === 'domino' ? 'domino' : 'tranca'
-    });
-
+    handsLog.push({ hand_number: handCount, winner_team: usWonHand ? 'us' : 'them', points_awarded: totalAllPts, end_reason: reason === 'domino' ? 'domino' : 'tranca' });
     lastWinnerTeam = usWonHand ? 'us' : 'them';
     handHistory.unshift(`M${handCount}: ${usWonHand ? 'Nos' : 'Ellos'} +${totalAllPts}`);
     document.getElementById('cHistory').innerHTML = handHistory.map(h => `<div>${h}</div>`).join('');
     document.getElementById('cUs').textContent = scoreUs;
     document.getElementById('cThem').textContent = scoreThem;
     document.getElementById('cDetail').textContent = `Ganó: ${usWonHand ? 'Nosotros' : 'Ellos'}`;
-
     revealAllHandsOnTable(pPts, keyPlayer);
 
     const matchFinished = (mode === 'single') || (scoreUs >= 100) || (scoreThem >= 100);
-    if (matchFinished) {
+    if (matchFinished && !matchSettled) {
+      matchSettled = true;
       const wonMatch = mode === 'single' ? usWonHand : (scoreUs >= 100);
-      const fallbackPrize = wonMatch ? ((bet * 4) * 0.90) / 2 : 0;
-
-      if (!matchSettled) {
-        matchSettled = true;
-        const settled = await finishAndSettleMatch({
-          betUsdt: bet,
-          mode,
-          wonMatch,
-          scoreUs,
-          scoreThem,
-          hands: handsLog
-        });
-
-        if (settled.ok && settled.practice) {
-          if (wonMatch) {
-            setStatusMessage(`${baseText} 🏆 ¡Ganaste la mesa de práctica! (Sin cobro ni premio real).`, 'turn');
-          } else {
-            setStatusMessage(`${baseText} ❌ Fin de la mesa de práctica. (Sin cobro ni premio real).`, 'pass');
-          }
-        } else if (settled.ok) {
-          currentMatchId = settled.match_id || null;
-          balance = Number(settled.new_balance_usdt ?? balance);
-          const payout = Number(settled.payout_usdt ?? fallbackPrize);
-          updateBalUI();
-          if (wonMatch) {
-            setStatusMessage(`${baseText} 🏆 ¡Victoria del equipo! Ganas $${payout.toFixed(2)} USDT.`, 'turn');
-          } else {
-            setStatusMessage(`${baseText} ❌ Fin de partida. Ganó el equipo rival.`, 'pass');
-          }
-        } else {
-          matchSettled = false;
-          setStatusMessage(`${baseText} ⚠️ No se pudo liquidar: ${settled.error}`, 'pass');
-        }
+      const settled = await finishAndSettleMatch({ betUsdt: bet, mode, wonMatch, scoreUs, scoreThem, hands: handsLog });
+      if (settled.ok && settled.practice) {
+        setStatusMessage(`${baseText} ${wonMatch ? '🏆 ¡Ganaste la mesa de práctica!' : '❌ Fin de la mesa de práctica.'} (Sin cobro ni premio real).`, wonMatch ? 'turn' : 'pass');
+      } else if (settled.ok) {
+        balance = Number(settled.new_balance_usdt ?? balance);
+        updateBalUI();
+        setStatusMessage(`${baseText} ${wonMatch ? '🏆 ¡Victoria!' : '❌ Fin de partida.'}`, wonMatch ? 'turn' : 'pass');
       }
-    } else {
+    } else if (!matchFinished) {
       setStatusMessage(`${baseText} Pulsa "Siguiente Mano".`, 'normal');
       document.getElementById('nextHandBtn').classList.remove('hidden');
     }
@@ -512,7 +579,7 @@
   }
 
   function nextTurn() {
-    if (!active) return;
+    if (!active || isRealMatch) return;
     clearInterval(timer); timeLeft = 7;
     document.getElementById('turnLabel').textContent = `Turno actual: ${getName(turn)}`;
     document.getElementById('turnLabel').style.color = turn === 0 ? '#6ee7b7' : '#fbbf24';
@@ -541,7 +608,7 @@
   }
 
   function autoMove(p) {
-    if (!active) return;
+    if (!active || isRealMatch) return;
     const valid = hands[p].map((t, i) => canPlay(t) ? i : -1).filter(i => i >= 0);
     if (valid.length === 0) {
       showPassStamp(p); passCount++; setStatusMessage(`¡${getName(p)} PASA!`, 'pass');
@@ -554,31 +621,37 @@
   }
 
   function onMyTileClick(idx) {
-    if (!active || turn !== 0) return;
-    const tile = hands[0][idx]; if (!canPlay(tile)) return;
-    if (chain.length === 0) return playTile(0, idx, 'left');
+    const myRealSeat = isRealMatch ? mySeat : 0;
+    if (!active || turn !== myRealSeat) return;
+    const tile = (hands[myRealSeat] || [])[idx]; if (!tile || !canPlay(tile)) return;
+    if (chain.length === 0) return playTile(myRealSeat, idx, 'left');
     const matchL = tile[0] === leftEnd || tile[1] === leftEnd;
     const matchR = tile[0] === rightEnd || tile[1] === rightEnd;
     if (matchL && matchR && leftEnd !== rightEnd) {
       pendingTileIdx = idx;
       document.getElementById('optL').textContent = leftEnd; document.getElementById('optR').textContent = rightEnd;
       document.getElementById('sideModal').classList.remove('hidden');
-    } else playTile(0, idx, matchL ? 'left' : 'right');
+    } else playTile(myRealSeat, idx, matchL ? 'left' : 'right');
   }
 
   function resolveSide(side) {
     document.getElementById('sideModal').classList.add('hidden');
-    if (pendingTileIdx !== null) { const idx = pendingTileIdx; pendingTileIdx = null; playTile(0, idx, side); }
+    if (pendingTileIdx !== null) { const idx = pendingTileIdx; pendingTileIdx = null; playTile(isRealMatch ? mySeat : 0, idx, side); }
   }
   function cancelSide() { document.getElementById('sideModal').classList.add('hidden'); pendingTileIdx = null; }
 
   function renderSeats() {
-    for (let p = 0; p < 4; p++) {
-      document.getElementById(`seat-${p}`).classList.toggle('active-seat', active && turn === p);
-      if (p === 0) document.getElementById('tiles-0').textContent = hands[0].length;
-      else document.getElementById(`tiles-${p}`).textContent = `${hands[p].length} fichas`;
+    for (let slot = 0; slot < 4; slot++) {
+      const realSeat = isRealMatch ? (mySeat + slot) % 4 : slot;
+      const baseName = getName(realSeat);
+      document.getElementById(`seat-${slot}`).classList.toggle('active-seat', active && turn === realSeat);
+      document.getElementById(`name-${slot}`).textContent = isRealMatch && realSeat === mySeat ? `${baseName} (Tú)` : baseName;
+      const count = (hands[realSeat] || []).length;
+      if (slot === 0) document.getElementById('tiles-0').textContent = count;
+      else document.getElementById(`tiles-${slot}`).textContent = `${count} fichas`;
     }
-    document.getElementById('playersBar').innerHTML = [1, 2, 3].map(i => `<div class="mini-count">${getName(i)}: <strong>${hands[i].length}</strong></div>`).join('');
+    const others = isRealMatch ? [1, 2, 3].map(s => (mySeat + s) % 4) : [1, 2, 3];
+    document.getElementById('playersBar').innerHTML = others.map(i => `<div class="mini-count">${getName(i)}: <strong>${(hands[i] || []).length}</strong></div>`).join('');
     if (active) renderFaceDownHands();
   }
 
@@ -662,8 +735,9 @@
     const mh = document.getElementById('myHand');
     const stamp = mh.querySelector('.pass-stamp'); mh.innerHTML = '';
     if (stamp) mh.appendChild(stamp);
-    hands[0].forEach((t, i) => {
-      const ok = active && turn === 0 && canPlay(t);
+    const myRealSeat = isRealMatch ? mySeat : 0;
+    (hands[myRealSeat] || []).forEach((t, i) => {
+      const ok = active && turn === myRealSeat && canPlay(t);
       const el = createTileElement(t[0], t[1], ok ? 'playable' : '');
       if (ok) el.onclick = () => onMyTileClick(i);
       mh.appendChild(el);
@@ -698,15 +772,18 @@
     const potInfo = document.getElementById('gPotInfo');
     if (isRealMatch) {
       potInfo.innerHTML = `Mesa: <strong id="gBet">$${bet}</strong> | Pozo: <strong id="gPot">$${(bet*4).toFixed(2)}</strong> | Casa (10%): <strong id="gRake">$${(bet*0.4).toFixed(2)}</strong>`;
+      await loadRoomPlayers();
+      subscribeLiveMatch();
     } else {
       potInfo.innerHTML = `<strong style="color:#fde68a;">Mesa de Práctica (Sin cobro ni premio real)</strong>`;
     }
 
     document.getElementById('gGoal').textContent = mode === 'single' ? '1 mano' : '100 pts';
 
-    for (let p = 0; p < 4; p++) {
-      document.getElementById(`img-${p}`).src = avatars[p]();
-      document.getElementById(`name-${p}`).textContent = getName(p);
+    for (let slot = 0; slot < 4; slot++) {
+      const realSeat = isRealMatch ? (mySeat + slot) % 4 : slot;
+      document.getElementById(`img-${slot}`).src = avatars[slot]();
+      document.getElementById(`name-${slot}`).textContent = getName(realSeat);
     }
     startHand(true);
   })();
