@@ -773,7 +773,7 @@
     startBtn.disabled = count < 4;
     startBtn.textContent = count < 4 ? `Esperando jugadores (${count}/4)` : 'Iniciar Partida (4/4) ▶';
 
-    const canStartBots = Boolean(isHost && count >= 1 && count < 4);
+    const canStartBots = false; // Solo partidas 4/4 humanas cuentan para pago
     botsBtn.classList.toggle('hidden', !canStartBots);
 
     if (mySeat !== null && mySeat !== undefined) {
@@ -828,7 +828,7 @@
   }
 
   function redirectToPlayingRoom() {
-    const isPractice = activeRoom.room_type === 'practice_bots' || sessionStorage.getItem('domino_practice_bots') === '1';
+    const isPractice = !activeRoom?.id && sessionStorage.getItem('domino_practice_bots') === '1';
     sessionStorage.setItem('domino_room_id', activeRoom.id);
     sessionStorage.setItem('domino_room_code', activeRoom.code);
     sessionStorage.setItem('domino_room_type', activeRoom.room_type || selectedRoomType);
