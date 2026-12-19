@@ -285,6 +285,7 @@
   let handHistory = [];
   let hands = [[],[],[],[]], chain = [], leftEnd = null, rightEnd = null;
   let turn = 0, passCount = 0, active = false, timer = null, timeLeft = 7;
+  let liveTurnTimer = null, liveTurnKey = '', autoPlayInFlight = false;
   let pendingTileIdx = null;
   let passTimers = {};
   const botNames = { 1: 'Rival 1', 2: 'Tu Pareja', 3: 'Rival 2' };
@@ -295,6 +296,56 @@
     el.classList.toggle('hidden', !isRealMatch);
     el.textContent = text;
     el.style.color = color;
+  }
+
+  function stopLiveTurnTimer() {
+    if (liveTurnTimer) {
+      clearInterval(liveTurnTimer);
+      liveTurnTimer = null;
+    }
+  }
+
+  async function autoPlayMyLiveTurn() {
+    if (!isRealMatch || !active || turn !== mySeat || autoPlayInFlight) return;
+    autoPlayInFlight = true;
+    try {
+      const myTiles = hands[mySeat] || [];
+      const validIdx = myTiles.findIndex(t => canPlay(t));
+
+      if (validIdx === -1) {
+        await manualPassLive();
+        return;
+      }
+
+      const tile = myTiles[validIdx];
+      let side = 'left';
+      if (chain.length > 0) {
+        const matchL = tile[0] === leftEnd || tile[1] === leftEnd;
+        side = matchL ? 'left' : 'right';
+      }
+      await playTile(mySeat, validIdx, side);
+    } finally {
+      autoPlayInFlight = false;
+    }
+  }
+
+  function startLiveTurnTimer(resetToFull = true) {
+    stopLiveTurnTimer();
+    if (!active) {
+      timeLeft = 0;
+      updateTimerUI();
+      return;
+    }
+    if (resetToFull) timeLeft = 7;
+    updateTimerUI();
+    liveTurnTimer = setInterval(async () => {
+      timeLeft = Math.max(0, timeLeft - 1);
+      updateTimerUI();
+      if (timeLeft <= 0) {
+        stopLiveTurnTimer();
+        await autoPlayMyLiveTurn();
+      }
+    }, 1000);
   }
 
   async function tryLockLandscape() {
@@ -362,7 +413,9 @@
   }
 
   function backToLobby() {
-    clearInterval(timer); active = false;
+    clearInterval(timer);
+    stopLiveTurnTimer();
+    active = false;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     sessionStorage.removeItem('domino_practice_bots');
     if (liveChannel && sb) { sb.removeChannel(liveChannel); liveChannel = null; }
@@ -517,6 +570,10 @@
 
   function applyLiveMatchState(m) {
     if (!m) return;
+    const prevTurn = turn;
+    const prevHand = handCount;
+    const wasActive = active;
+
     handCount = m.hand_number;
     const teamAIsUs = isMyTeamSeat(0);
     scoreUs = teamAIsUs ? m.score_us : m.score_them;
@@ -529,12 +586,26 @@
     hands = Array.isArray(m.hands) ? m.hands : [[],[],[],[]];
     active = m.status === 'playing';
 
+    const nextKey = `${handCount}:${turn}:${m.status}`;
+    if (!active) {
+      stopLiveTurnTimer();
+      liveTurnKey = nextKey;
+    } else if (nextKey !== liveTurnKey || !wasActive || prevTurn !== turn || prevHand !== handCount) {
+      liveTurnKey = nextKey;
+      startLiveTurnTimer(true);
+    }
+
     document.getElementById('handNum').textContent = handCount;
     document.getElementById('cUs').textContent = scoreUs;
     document.getElementById('cThem').textContent = scoreThem;
-    document.getElementById('turnLabel').textContent = `Turno actual: ${getName(turn)}`;
+
+    const nextPlayerName = getName(turn);
+    document.getElementById('turnLabel').textContent = `Turno actual: ${nextPlayerName}`;
     document.getElementById('turnLabel').style.color = turn === mySeat ? '#6ee7b7' : '#fbbf24';
-    setStatusMessage(m.last_summary || `Turno de ${getName(turn)}`, turn === mySeat ? 'turn' : 'normal');
+    setStatusMessage(
+      active ? (turn === mySeat ? `Turno de ${nextPlayerName} (Tú)` : `Turno de ${nextPlayerName}`) : 'Mano terminada',
+      turn === mySeat ? 'turn' : 'normal'
+    );
 
     const myHandTiles = hands[mySeat] || [];
     const canMoveNow = active && turn === mySeat && myHandTiles.some(t => canPlay(t));
@@ -617,7 +688,9 @@
   }
 
   async function endHand(winnerIdx, reason) {
-    clearInterval(timer); active = false;
+    clearInterval(timer);
+    stopLiveTurnTimer();
+    active = false;
     const sumHand = h => (h || []).reduce((s, t) => s + t[0] + t[1], 0);
     const pPts = [0, 1, 2, 3].map(i => sumHand(hands[i]));
     const totalAllPts = pPts[0] + pPts[1] + pPts[2] + pPts[3];
